@@ -26,3 +26,15 @@ export interface Student {
 }
 
 export type MealPhase = 'open' | 'locked' | 'closed'
+
+export interface MealFeedback {
+    id: string
+    studentId: string
+    mealId: string
+    mealDate: string
+    rating: number
+    tags: string[]
+    comment: string
+    date: string
+    studentName: string
+}

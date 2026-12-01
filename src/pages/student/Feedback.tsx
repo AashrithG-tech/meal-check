@@ -1,51 +1,95 @@
-import { useState } from 'react'
+
+import { useState, useEffect, useRef } from 'react'
 import {
     ArrowLeft,
     Star,
     CheckCircle2,
     ShieldCheck,
+    Loader2,
+    AlertCircle,
 } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { meals } from '../../data/meals'
 import { useMeals } from '../../context/MealContext'
-
-interface Review {
-    mealId: string
-    rating: number
-    tags: string[]
-    comment: string
-    date: string
-}
-
-const STORAGE_KEY = 'mealcheck-feedback'
-
-function loadReviews(): Review[] {
-    try {
-        return JSON.parse(
-            localStorage.getItem(STORAGE_KEY) || '[]'
-        )
-    } catch {
-        return []
-    }
-}
+import { useAuth } from '../../context/AuthContext'
+import {
+    fetchFeedback,
+    submitMealFeedback,
+} from '../../lib/feedback'
+import type { MealFeedback } from '../../types'
 
 export default function Feedback() {
     const navigate = useNavigate()
     const { responses } = useMeals()
+    const { user } = useAuth()
 
-    const [reviews, setReviews] = useState<Review[]>(loadReviews)
+    const studentId = user?.id
+
+    const [reviews, setReviews] = useState<MealFeedback[]>([])
     const [selectedMeal, setSelectedMeal] = useState('')
     const [rating, setRating] = useState(0)
     const [tags, setTags] = useState<string[]>([])
     const [comment, setComment] = useState('')
     const [submitted, setSubmitted] = useState(false)
 
+    const [loadingReviews, setLoadingReviews] = useState(true)
+    const [submitting, setSubmitting] = useState(false)
+    const [feedbackError, setFeedbackError] = useState('')
+    const [loadFailed, setLoadFailed] = useState(false)
+
+    const submittingRef = useRef(false)
+
+    useEffect(() => {
+        let active = true
+
+        async function loadFeedback() {
+            setReviews([])
+            setLoadingReviews(true)
+            setFeedbackError('')
+            setLoadFailed(false)
+
+            if (!studentId) {
+                setLoadingReviews(false)
+                return
+            }
+
+            try {
+                const data = await fetchFeedback(studentId)
+
+                if (active) {
+                    setReviews(data)
+                }
+            } catch (error) {
+                console.error('Feedback loading failed:', error)
+
+                if (active) {
+                    setLoadFailed(true)
+                    setFeedbackError(
+                        'Unable to load feedback. Please refresh the page.'
+                    )
+                }
+            } finally {
+                if (active) {
+                    setLoadingReviews(false)
+                }
+            }
+        }
+
+        void loadFeedback()
+
+        return () => {
+            active = false
+        }
+    }, [studentId])
+
     const eligibleMeals = meals.filter(meal =>
         responses.some(response =>
             response.mealId === meal.id &&
             response.checkedIn
         ) &&
-        !reviews.some(review => review.mealId === meal.id)
+        !reviews.some(review =>
+            review.mealId === meal.id
+        )
     )
 
     const feedbackTags = [
@@ -57,6 +101,17 @@ export default function Feedback() {
         'Needs Improvement',
     ]
 
+    const canSubmit =
+        Boolean(studentId) &&
+        Boolean(selectedMeal) &&
+        rating > 0 &&
+        !loadingReviews &&
+        !loadFailed &&
+        !submitting &&
+        eligibleMeals.some(meal =>
+            meal.id === selectedMeal
+        )
+
     function toggleTag(tag: string) {
         setTags(previous =>
             previous.includes(tag)
@@ -65,30 +120,40 @@ export default function Feedback() {
         )
     }
 
-    function submitFeedback() {
+    async function submitFeedback() {
         if (
-            !rating ||
-            !eligibleMeals.some(meal => meal.id === selectedMeal)
+            !studentId ||
+            !canSubmit ||
+            submittingRef.current
         ) return
 
-        const updated = [
-            ...reviews,
-            {
+        submittingRef.current = true
+        setSubmitting(true)
+        setFeedbackError('')
+
+        try {
+            await submitMealFeedback({
+                studentId,
                 mealId: selectedMeal,
                 rating,
                 tags,
                 comment,
-                date: new Date().toISOString(),
-            },
-        ]
+            })
 
-        localStorage.setItem(
-            STORAGE_KEY,
-            JSON.stringify(updated)
-        )
+            setSubmitted(true)
 
-        setReviews(updated)
-        setSubmitted(true)
+        } catch (error) {
+            console.error('Feedback submission failed:', error)
+
+            setFeedbackError(
+                error instanceof Error
+                    ? error.message
+                    : 'Unable to submit feedback. Please try again.'
+            )
+        } finally {
+            submittingRef.current = false
+            setSubmitting(false)
+        }
     }
 
     return (
@@ -125,6 +190,10 @@ export default function Feedback() {
                                 your hostel dining experience.
                             </p>
 
+                            <p className="text-sm text-green-600 mt-2">
+                                Your feedback has been securely saved.
+                            </p>
+
                             <button
                                 onClick={() => navigate('/student')}
                                 className="w-full bg-primary text-white
@@ -159,13 +228,32 @@ export default function Feedback() {
 
                             </div>
 
+                            {loadingReviews && (
+                                <div className="flex items-center gap-2
+                                text-sm text-gray-500 mt-4">
+
+                                    <Loader2
+                                        size={16}
+                                        className="animate-spin"
+                                    />
+
+                                    Loading verified meals...
+
+                                </div>
+                            )}
+
                             <select
                                 value={selectedMeal}
+                                disabled={
+                                    loadingReviews ||
+                                    submitting ||
+                                    loadFailed
+                                }
                                 onChange={e =>
                                     setSelectedMeal(e.target.value)
                                 }
                                 className="w-full border border-gray-200
-                                rounded-xl p-3 mt-5"
+                                rounded-xl p-3 mt-5 disabled:opacity-50"
                             >
                                 <option value="">
                                     Select a verified meal
@@ -181,11 +269,14 @@ export default function Feedback() {
                                 ))}
                             </select>
 
-                            {eligibleMeals.length === 0 && (
-                                <p className="text-sm text-amber-600 mt-3">
-                                    No verified, unrated meals available.
-                                </p>
-                            )}
+                            {!loadingReviews &&
+                                !loadFailed &&
+                                eligibleMeals.length === 0 && (
+                                    <p className="text-sm
+                                    text-amber-600 mt-3">
+                                        No verified, unrated meals available.
+                                    </p>
+                                )}
 
                             <h2 className="text-center font-semibold
                             mt-7">
@@ -199,6 +290,8 @@ export default function Feedback() {
                                     <button
                                         key={value}
                                         aria-label={`Rate ${value} stars`}
+                                        aria-pressed={rating === value}
+                                        disabled={submitting}
                                         onClick={() => setRating(value)}
                                         className="cursor-pointer"
                                     >
@@ -215,6 +308,13 @@ export default function Feedback() {
 
                             </div>
 
+                            {rating > 0 && (
+                                <p className="text-center text-sm
+                                text-gray-500 mt-2">
+                                    {rating} out of 5 stars
+                                </p>
+                            )}
+
                             <h3 className="font-semibold text-sm mt-7">
                                 What went well or needs improvement?
                             </h3>
@@ -224,6 +324,8 @@ export default function Feedback() {
                                 {feedbackTags.map(tag => (
                                     <button
                                         key={tag}
+                                        disabled={submitting}
+                                        aria-pressed={tags.includes(tag)}
                                         onClick={() => toggleTag(tag)}
                                         className={`px-3 py-2 rounded-full
                                         text-xs border cursor-pointer ${
@@ -240,6 +342,8 @@ export default function Feedback() {
 
                             <textarea
                                 value={comment}
+                                disabled={submitting}
+                                maxLength={1000}
                                 onChange={e =>
                                     setComment(e.target.value)
                                 }
@@ -250,14 +354,50 @@ export default function Feedback() {
                                 outline-none focus:border-primary"
                             />
 
+                            <p className="text-xs text-gray-400
+                            text-right mt-1">
+                                {comment.length}/1000
+                            </p>
+
+                            {feedbackError && (
+                                <div
+                                    role="alert"
+                                    className="flex items-start gap-2
+                                    bg-red-50 border border-red-200
+                                    rounded-xl p-3 mt-4"
+                                >
+                                    <AlertCircle
+                                        size={18}
+                                        className="text-red-600 shrink-0"
+                                    />
+
+                                    <p className="text-sm text-red-600">
+                                        {feedbackError}
+                                    </p>
+                                </div>
+                            )}
+
                             <button
                                 onClick={submitFeedback}
-                                disabled={!selectedMeal || rating === 0}
+                                disabled={!canSubmit}
                                 className="w-full bg-primary text-white
                                 font-semibold rounded-xl py-3 mt-5
-                                cursor-pointer disabled:opacity-40"
+                                cursor-pointer disabled:opacity-40
+                                disabled:cursor-not-allowed
+                                flex items-center justify-center gap-2"
                             >
-                                Submit Honest Feedback
+                                {submitting && (
+                                    <Loader2
+                                        size={18}
+                                        className="animate-spin"
+                                    />
+                                )}
+
+                                {loadingReviews
+                                    ? 'Loading Feedback...'
+                                    : submitting
+                                        ? 'Submitting Feedback...'
+                                        : 'Submit Honest Feedback'}
                             </button>
 
                         </>

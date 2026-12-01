@@ -1,3 +1,5 @@
+
+import { useEffect, useState } from 'react'
 import {
     UserCheck,
     UserRound,
@@ -5,36 +7,70 @@ import {
     Star,
     MessageSquare,
     ClipboardCheck,
+    Loader2,
+    AlertCircle,
 } from 'lucide-react'
 
 import { useMeals } from '../context/MealContext'
 import { meals, student } from '../data/meals'
-
-interface Review {
-    mealId: string
-    rating: number
-    tags: string[]
-    comment: string
-    date: string
-}
-
-function loadReviews(): Review[] {
-    try {
-        const saved = JSON.parse(
-            localStorage.getItem('mealcheck-feedback') || '[]'
-        )
-
-        return Array.isArray(saved) ? saved : []
-    } catch {
-        return []
-    }
-}
+import { fetchFeedback } from '../lib/feedback'
+import type { MealFeedback } from '../types'
 
 export default function AdminAnalytics() {
 
     const { responses, getMealPhase } = useMeals()
 
-    const reviews = loadReviews()
+    const [reviews, setReviews] = useState<MealFeedback[]>([])
+    const [feedbackLoading, setFeedbackLoading] = useState(true)
+    const [feedbackError, setFeedbackError] = useState('')
+    const [lastSynced, setLastSynced] = useState<Date | null>(null)
+
+    useEffect(() => {
+        let active = true
+        let fetching = false
+
+        async function refreshFeedback() {
+            if (fetching || !active) return
+
+            fetching = true
+
+            try {
+                const data = await fetchFeedback()
+
+                if (active) {
+                    setReviews(data)
+                    setFeedbackError('')
+                    setLastSynced(new Date())
+                }
+            } catch (error) {
+                console.error('Feedback synchronization failed:', error)
+
+                if (active) {
+                    setFeedbackError(
+                        'Unable to synchronize feedback. Retrying...'
+                    )
+                }
+            } finally {
+                fetching = false
+
+                if (active) {
+                    setFeedbackLoading(false)
+                }
+            }
+        }
+
+        void refreshFeedback()
+
+        const interval = window.setInterval(
+            refreshFeedback,
+            3000
+        )
+
+        return () => {
+            active = false
+            window.clearInterval(interval)
+        }
+    }, [])
 
     const confirmed = responses.filter(
         r => r.status === 'eating'
@@ -61,7 +97,8 @@ export default function AdminAnalytics() {
     const averageRating = reviews.length
         ? (
             reviews.reduce(
-                (sum, review) => sum + review.rating, 0
+                (sum, review) => sum + review.rating,
+                0
             ) / reviews.length
         ).toFixed(1)
         : '—'
@@ -114,7 +151,8 @@ export default function AdminAnalytics() {
                 </h2>
 
                 <p className="text-sm text-gray-500 mt-1">
-                    Analytics for the interactive demo student.
+                    Attendance analytics for the interactive demo student
+                    and today's submitted meal feedback.
                 </p>
 
             </div>
@@ -321,117 +359,247 @@ export default function AdminAnalytics() {
             <div className="bg-white border border-gray-200
             rounded-2xl p-6">
 
-                <div className="flex items-center gap-2 mb-5">
+                <div className="flex flex-wrap items-center
+                justify-between gap-3 mb-5">
 
-                    <MessageSquare className="text-primary" />
+                    <div className="flex items-center gap-2">
 
-                    <h3 className="font-bold text-lg">
-                        Student Meal Feedback
-                    </h3>
+                        <MessageSquare className="text-primary" />
+
+                        <h3 className="font-bold text-lg">
+                            Student Meal Feedback
+                        </h3>
+
+                    </div>
+
+                    {!feedbackLoading && !feedbackError && (
+                        <div className="flex items-center gap-2
+                        bg-green-50 text-green-700 text-xs
+                        font-medium px-3 py-1.5 rounded-full">
+
+                            <span className="w-2 h-2
+                            rounded-full bg-green-500" />
+
+                            Auto-sync enabled
+
+                        </div>
+                    )}
 
                 </div>
 
-                {reviews.length === 0 ? (
+                {lastSynced && (
+                    <p className="text-xs text-gray-400 mb-4">
+                        Last synchronized:{' '}
+                        {lastSynced.toLocaleTimeString('en-IN', {
+                            timeZone: 'Asia/Kolkata',
+                        })}
+                        {' '}IST
+                    </p>
+                )}
+
+                {feedbackError && (
+                    <div
+                        role="alert"
+                        className="flex items-center gap-2
+                        bg-red-50 border border-red-200
+                        rounded-xl p-3 mb-4"
+                    >
+
+                        <AlertCircle
+                            size={18}
+                            className="text-red-600 shrink-0"
+                        />
+
+                        <p className="text-sm text-red-600">
+                            {feedbackError}
+                            {reviews.length > 0 &&
+                                ' Showing last retrieved feedback.'}
+                        </p>
+
+                    </div>
+                )}
+
+                {feedbackLoading ? (
+
+                    <div className="flex flex-col items-center
+                    justify-center py-10 text-gray-400 gap-3">
+
+                        <Loader2
+                            size={28}
+                            className="animate-spin text-primary"
+                        />
+
+                        <p>Loading student feedback...</p>
+
+                    </div>
+
+                ) : reviews.length === 0 ? (
 
                     <div className="text-center py-10
                     text-gray-400">
 
-                        No feedback submitted yet.
+                        <MessageSquare
+                            size={36}
+                            className="mx-auto mb-3"
+                        />
+
+                        <p>
+                            {feedbackError
+                                ? 'Feedback temporarily unavailable.'
+                                : 'No feedback submitted today.'}
+                        </p>
+
+                        {!feedbackError && (
+                            <p className="text-xs mt-2">
+                                New feedback will appear here automatically.
+                            </p>
+                        )}
 
                     </div>
 
                 ) : (
 
-                    <div className="space-y-4">
+                    <>
 
-                        {reviews.map(review => (
+                        <div className="flex flex-wrap items-center
+                        gap-3 mb-5">
 
-                            <div
-                                key={`${review.mealId}-${review.date}`}
-                                className="border border-gray-200
-                                rounded-xl p-4"
-                            >
+                            <span className="bg-gray-100
+                            text-gray-600 text-sm px-3 py-2
+                            rounded-xl">
 
-                                <div className="flex flex-wrap
-                                items-center justify-between gap-2">
+                                {reviews.length}{' '}
+                                {reviews.length === 1
+                                    ? 'Review'
+                                    : 'Reviews'}
 
-                                    <h4 className="font-semibold">
+                            </span>
 
-                                        {meals.find(
-                                            m => m.id === review.mealId
-                                        )?.name || review.mealId}
+                            <span className="flex items-center gap-2
+                            bg-yellow-50 text-yellow-700
+                            text-sm px-3 py-2 rounded-xl">
 
-                                    </h4>
+                                <Star
+                                    size={16}
+                                    className="fill-yellow-400
+                                    text-yellow-400"
+                                />
 
-                                    <div className="flex gap-1">
+                                {averageRating}/5 Average Rating
 
-                                        {[1, 2, 3, 4, 5].map(value => (
+                            </span>
 
-                                            <Star
-                                                key={value}
-                                                size={18}
-                                                className={
-                                                    value <= review.rating
-                                                        ? 'fill-yellow-400 text-yellow-400'
-                                                        : 'text-gray-300'
-                                                }
-                                            />
+                        </div>
 
-                                        ))}
+                        <div className="space-y-4">
+
+                            {reviews.map(review => (
+
+                                <div
+                                    key={review.id}
+                                    className="border border-gray-200
+                                    rounded-xl p-4"
+                                >
+
+                                    <div className="flex flex-wrap
+                                    items-center justify-between gap-2">
+
+                                        <h4 className="font-semibold">
+
+                                            {meals.find(
+                                                m => m.id === review.mealId
+                                            )?.name || review.mealId}
+
+                                        </h4>
+
+                                        <div
+                                            className="flex gap-1"
+                                            aria-label={`${review.rating} out of 5 stars`}
+                                        >
+
+                                            {[1, 2, 3, 4, 5].map(value => (
+
+                                                <Star
+                                                    key={value}
+                                                    size={18}
+                                                    className={
+                                                        value <= review.rating
+                                                            ? 'fill-yellow-400 text-yellow-400'
+                                                            : 'text-gray-300'
+                                                    }
+                                                />
+
+                                            ))}
+
+                                        </div>
 
                                     </div>
 
-                                </div>
+                                    <p className="text-sm text-gray-500 mt-2">
+                                        {review.studentName}
+                                    </p>
 
-                                <p className="text-sm text-gray-500 mt-2">
-                                    {student.name}
-                                </p>
+                                    <p className="text-xs text-gray-400
+                                    capitalize mt-1">
 
-                                <div className="flex flex-wrap
-                                gap-2 mt-3">
-
-                                    {review.tags.map(tag => (
-
-                                        <span
-                                            key={tag}
-                                            className="bg-green-50
-                                            text-green-700 text-xs
-                                            px-3 py-1 rounded-full"
-                                        >
-
-                                            {tag}
-
-                                        </span>
-
-                                    ))}
-
-                                </div>
-
-                                {review.comment && (
-
-                                    <p className="text-sm
-                                    text-gray-600 mt-3">
-
-                                        {review.comment}
+                                        {review.mealId}
 
                                     </p>
 
-                                )}
+                                    {review.tags.length > 0 && (
 
-                                <p className="text-xs
-                                text-gray-400 mt-3">
+                                        <div className="flex flex-wrap
+                                        gap-2 mt-3">
 
-                                    {new Date(
-                                        review.date
-                                    ).toLocaleString()}
+                                            {review.tags.map(tag => (
 
-                                </p>
+                                                <span
+                                                    key={tag}
+                                                    className="bg-green-50
+                                                    text-green-700 text-xs
+                                                    px-3 py-1 rounded-full"
+                                                >
 
-                            </div>
+                                                    {tag}
 
-                        ))}
+                                                </span>
 
-                    </div>
+                                            ))}
+
+                                        </div>
+
+                                    )}
+
+                                    {review.comment && (
+
+                                        <p className="text-sm
+                                        text-gray-600 mt-3
+                                        whitespace-pre-wrap break-words">
+
+                                            {review.comment}
+
+                                        </p>
+
+                                    )}
+
+                                    <p className="text-xs
+                                    text-gray-400 mt-3">
+
+                                        {new Date(
+                                            review.date
+                                        ).toLocaleString('en-IN', {
+                                            timeZone: 'Asia/Kolkata',
+                                        })}
+
+                                    </p>
+
+                                </div>
+
+                            ))}
+
+                        </div>
+
+                    </>
 
                 )}
 
