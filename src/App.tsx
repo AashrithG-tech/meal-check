@@ -1,3 +1,4 @@
+
 import {
     BrowserRouter,
     Routes,
@@ -18,6 +19,7 @@ import Notifications from './pages/student/Notifications'
 
 import StudentLayout from './layouts/StudentLayout'
 import { MealProvider } from './context/MealContext'
+import { AuthProvider, useAuth } from './context/AuthContext'
 
 function ProtectedRoute({
                             children,
@@ -26,9 +28,23 @@ function ProtectedRoute({
     children: ReactNode
     role: 'student' | 'admin'
 }) {
-    const currentRole = sessionStorage.getItem('mealcheck-role')
+    const { user, profile, loading } = useAuth()
 
-    if (currentRole !== role) {
+    if (loading) {
+        return (
+            <div className="min-h-screen bg-background flex items-center justify-center">
+                <div className="text-center">
+                    <div className="w-10 h-10 border-4 border-gray-200 border-t-primary rounded-full animate-spin mx-auto mb-4" />
+
+                    <p className="text-gray-500 text-sm">
+                        Loading MealCheck...
+                    </p>
+                </div>
+            </div>
+        )
+    }
+
+    if (!user || !profile || profile.role !== role) {
         return <Navigate to="/" replace />
     }
 
@@ -37,78 +53,78 @@ function ProtectedRoute({
 
 function App() {
     return (
-        <MealProvider>
-            <BrowserRouter>
-                <Routes>
+        <AuthProvider>
+            <MealProvider>
+                <BrowserRouter>
+                    <Routes>
 
-                    {/* Login Page */}
+                        {/* Login Page */}
 
-                    <Route path="/" element={<Login />} />
+                        <Route path="/" element={<Login />} />
 
-                    {/* Protected Student Routes */}
-
-                    <Route
-                        path="/student"
-                        element={
-                            <ProtectedRoute role="student">
-                                <StudentLayout />
-                            </ProtectedRoute>
-                        }
-                    >
+                        {/* Protected Student Routes */}
 
                         <Route
-                            index
-                            element={<StudentDashboard />}
-                        />
+                            path="/student"
+                            element={
+                                <ProtectedRoute role="student">
+                                    <StudentLayout />
+                                </ProtectedRoute>
+                            }
+                        >
+                            <Route
+                                index
+                                element={<StudentDashboard />}
+                            />
+
+                            <Route
+                                path="check-in"
+                                element={<CheckIn />}
+                            />
+
+                            <Route
+                                path="history"
+                                element={<MealHistory />}
+                            />
+
+                            <Route
+                                path="feedback"
+                                element={<Feedback />}
+                            />
+
+                            <Route
+                                path="profile"
+                                element={<Profile />}
+                            />
+
+                            <Route
+                                path="notifications"
+                                element={<Notifications />}
+                            />
+                        </Route>
+
+                        {/* Protected Admin Route */}
 
                         <Route
-                            path="check-in"
-                            element={<CheckIn />}
+                            path="/admin"
+                            element={
+                                <ProtectedRoute role="admin">
+                                    <AdminDashboard />
+                                </ProtectedRoute>
+                            }
                         />
+
+                        {/* Fallback Route */}
 
                         <Route
-                            path="history"
-                            element={<MealHistory />}
+                            path="*"
+                            element={<Navigate to="/" replace />}
                         />
 
-                        <Route
-                            path="feedback"
-                            element={<Feedback />}
-                        />
-
-                        <Route
-                            path="profile"
-                            element={<Profile />}
-                        />
-
-                        <Route
-                            path="notifications"
-                            element={<Notifications />}
-                        />
-
-                    </Route>
-
-                    {/* Protected Admin Route */}
-
-                    <Route
-                        path="/admin"
-                        element={
-                            <ProtectedRoute role="admin">
-                                <AdminDashboard />
-                            </ProtectedRoute>
-                        }
-                    />
-
-                    {/* Fallback Route */}
-
-                    <Route
-                        path="*"
-                        element={<Navigate to="/" replace />}
-                    />
-
-                </Routes>
-            </BrowserRouter>
-        </MealProvider>
+                    </Routes>
+                </BrowserRouter>
+            </MealProvider>
+        </AuthProvider>
     )
 }
 

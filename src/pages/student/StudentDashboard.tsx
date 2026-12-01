@@ -14,10 +14,11 @@ import { meals, student } from '../../data/meals'
 import { useMeals } from '../../context/MealContext'
 import MealCard from '../../components/MealCard'
 import Logo from '../../components/Logo'
-
+import { useAuth } from '../../context/AuthContext'
 export default function StudentDashboard() {
     const navigate = useNavigate()
     const { responses } = useMeals()
+    const { logout: signOut } = useAuth()
 
     const eating = responses.filter(
         r => r.status === 'eating'
@@ -31,9 +32,14 @@ export default function StudentDashboard() {
         r => r.status === 'pending'
     ).length
 
-    function logout() {
-        sessionStorage.removeItem('mealcheck-role')
-        navigate('/')
+    async function logout() {
+        try {
+            await signOut()
+            navigate('/', { replace: true })
+        } catch (error) {
+            console.error(error)
+            alert('Unable to log out. Please try again.')
+        }
     }
 
     return (

@@ -12,9 +12,13 @@ import { useNavigate } from 'react-router-dom'
 import { student } from '../../data/meals'
 import { useMeals } from '../../context/MealContext'
 
+import { useAuth } from '../../context/AuthContext'
+
 export default function Profile() {
     const navigate = useNavigate()
     const { responses } = useMeals()
+
+    const { logout: signOut } = useAuth()
 
     const skipped = responses.filter(
         r => r.status === 'skipping'
@@ -24,9 +28,14 @@ export default function Profile() {
         r => r.checkedIn
     ).length
 
-    function logout() {
-        sessionStorage.removeItem('mealcheck-role')
-        navigate('/')
+    async function logout() {
+        try {
+            await signOut()
+            navigate('/', { replace: true })
+        } catch (error) {
+            console.error(error)
+            alert('Unable to log out. Please try again.')
+        }
     }
 
     return (
