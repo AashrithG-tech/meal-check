@@ -1,3 +1,6 @@
+
+import { useEffect, useState } from 'react'
+
 import {
     ArrowLeft,
     UserRound,
@@ -6,37 +9,163 @@ import {
     LogOut,
     Leaf,
     CheckCircle2,
+    TrendingUp,
+    Star,
+    Loader2,
+    CalendarDays,
 } from 'lucide-react'
 
 import { useNavigate } from 'react-router-dom'
-import { student } from '../../data/meals'
-import { useMeals } from '../../context/MealContext'
-
 import { useAuth } from '../../context/AuthContext'
+import { useMealHistory } from '../../hooks/useMealHistory'
+import { calculateHistoryStats } from '../../lib/history'
+import { supabase } from '../../lib/supabase'
+
+interface StudentProfile {
+    name: string
+    student_id: string | null
+    room: string | null
+    block: string | null
+}
 
 export default function Profile() {
     const navigate = useNavigate()
-    const { responses } = useMeals()
 
-    const { logout: signOut } = useAuth()
+    const { user, logout: signOut } = useAuth()
 
-    const skipped = responses.filter(
-        r => r.status === 'skipping'
-    ).length
+    const studentId = user?.id
 
-    const attended = responses.filter(
-        r => r.checkedIn
-    ).length
+    const {
+        records,
+        loading,
+        error,
+        refresh,
+    } = useMealHistory()
+
+    const [studentProfile, setStudentProfile] =
+        useState<StudentProfile | null>(null)
+
+    const [profileLoading, setProfileLoading] =
+        useState(true)
+
+    const [profileError, setProfileError] =
+        useState('')
+
+    const [loggingOut, setLoggingOut] =
+        useState(false)
+
+    const stats = calculateHistoryStats(records)
+
+    useEffect(() => {
+        let active = true
+
+        setStudentProfile(null)
+        setProfileLoading(true)
+        setProfileError('')
+
+        async function loadProfile() {
+            if (!studentId) {
+                if (active) setProfileLoading(false)
+                return
+            }
+
+            try {
+                const { data, error } = await supabase
+                    .from('profiles')
+                    .select('name, student_id, room, block')
+                    .eq('id', studentId)
+                    .single()
+
+                if (error) throw error
+
+                if (active) {
+                    setStudentProfile(data)
+                }
+
+            } catch (error) {
+                console.error(
+                    'Profile loading failed:',
+                    error
+                )
+
+                if (active) {
+                    setProfileError(
+                        'Unable to load your profile details.'
+                    )
+                }
+            } finally {
+                if (active) {
+                    setProfileLoading(false)
+                }
+            }
+        }
+
+        void loadProfile()
+
+        return () => {
+            active = false
+        }
+    }, [studentId])
 
     async function logout() {
+        if (loggingOut) return
+
+        setLoggingOut(true)
+
         try {
             await signOut()
             navigate('/', { replace: true })
+
         } catch (error) {
             console.error(error)
-            alert('Unable to log out. Please try again.')
+
+            alert(
+                'Unable to log out. Please try again.'
+            )
+        } finally {
+            setLoggingOut(false)
         }
     }
+
+    const statCards = [
+        {
+            label: 'Meals Declared Skipped',
+            value: stats.skipped,
+            Icon: Leaf,
+            color: 'text-primary',
+        },
+        {
+            label: 'Meals Attended',
+            value: stats.attended,
+            Icon: CheckCircle2,
+            color: 'text-blue-500',
+        },
+        {
+            label: 'Attendance Rate',
+            value: stats.attendanceRate === null
+                ? '—'
+                : `${stats.attendanceRate}%`,
+            Icon: TrendingUp,
+            color: 'text-purple-600',
+        },
+        {
+            label: 'Average Rating Given',
+            value: stats.averageRating === null
+                ? '—'
+                : `${stats.averageRating.toFixed(1)}/5`,
+            Icon: Star,
+            color: 'text-amber-500',
+        },
+    ]
+
+    const hostelDetails = studentProfile
+        ? [
+        studentProfile.block,
+        studentProfile.room
+            ? `Room ${studentProfile.room}`
+            : null,
+    ].filter(Boolean).join(' · ') || 'Not assigned'
+        : '—'
 
     return (
         <div className="min-h-screen bg-background p-5">
@@ -60,60 +189,126 @@ export default function Profile() {
                 rounded-2xl p-6 flex items-center gap-4">
 
                     <div className="w-16 h-16 rounded-full
-                    bg-green-100 text-primary flex
+                    bg-green-100 text-primary flex shrink-0
                     items-center justify-center">
+
                         <UserRound size={32} />
+
                     </div>
 
-                    <div>
-                        <h2 className="text-xl font-bold">
-                            {student.name}
-                        </h2>
+                    {profileLoading ? (
+
+                        <Loader2
+                            className="animate-spin text-primary"
+                        />
+
+                    ) : (
+
+                        <div>
+
+                            <h2 className="text-xl font-bold">
+                                {studentProfile?.name || 'Student'}
+                            </h2>
+
+                            <p className="text-sm text-gray-500">
+                                {studentProfile?.student_id || '—'}
+                            </p>
+
+                            <p className="text-xs text-gray-400 mt-1">
+                                {hostelDetails}
+                            </p>
+
+                            {profileError && (
+                                <p className="text-xs text-red-600 mt-2">
+                                    {profileError}
+                                </p>
+                            )}
+
+                        </div>
+
+                    )}
+
+                </div>
+
+                <div>
+
+                    <h2 className="font-bold text-lg">
+                        Lifetime Meal Statistics
+                    </h2>
+
+                    <p className="text-xs text-gray-500 mt-1">
+                        Based on your saved MealCheck records.
+                    </p>
+
+                </div>
+
+                {loading ? (
+
+                    <div className="bg-white border
+                    border-gray-200 rounded-2xl p-8
+                    flex justify-center items-center gap-3">
+
+                        <Loader2
+                            className="animate-spin text-primary"
+                        />
 
                         <p className="text-sm text-gray-500">
-                            {student.id}
+                            Loading statistics...
                         </p>
 
-                        <p className="text-xs text-gray-400 mt-1">
-                            {student.block} · Room {student.room}
-                        </p>
                     </div>
 
-                </div>
+                ) : error ? (
 
-                <div className="grid grid-cols-2 gap-4">
+                    <div className="bg-red-50 border
+                    border-red-200 rounded-2xl p-4">
 
-                    <div className="bg-white border border-gray-200
-                    rounded-2xl p-5">
-
-                        <Leaf className="text-primary" />
-
-                        <p className="text-3xl font-bold
-                        text-primary mt-3">
-                            {skipped}
+                        <p className="text-sm text-red-600">
+                            {error}
                         </p>
 
-                        <p className="text-xs text-gray-500">
-                            Meals Declared Skipped
-                        </p>
+                        <button
+                            onClick={refresh}
+                            className="text-red-700 font-semibold
+                            text-sm mt-3 cursor-pointer"
+                        >
+                            Try Again
+                        </button>
+
                     </div>
 
-                    <div className="bg-white border border-gray-200
-                    rounded-2xl p-5">
+                ) : (
 
-                        <CheckCircle2 className="text-blue-500" />
+                    <div className="grid grid-cols-2 gap-4">
 
-                        <p className="text-3xl font-bold
-                        text-blue-500 mt-3">
-                            {attended}
-                        </p>
+                        {statCards.map(
+                            ({ label, value, Icon, color }) => (
 
-                        <p className="text-xs text-gray-500">
-                            Meals Attended
-                        </p>
+                                <div
+                                    key={label}
+                                    className="bg-white border
+                                    border-gray-200 rounded-2xl p-5"
+                                >
+
+                                    <Icon className={color} />
+
+                                    <p className={`text-3xl
+                                    font-bold mt-3 ${color}`}>
+                                        {value}
+                                    </p>
+
+                                    <p className="text-xs
+                                    text-gray-500 mt-1">
+                                        {label}
+                                    </p>
+
+                                </div>
+                            )
+                        )}
+
                     </div>
 
-                </div>
+                )}
 
                 <div className="bg-white border border-gray-200
                 rounded-2xl p-5 space-y-5">
@@ -123,51 +318,86 @@ export default function Profile() {
                     </h3>
 
                     <div className="flex items-center gap-3">
-                        <GraduationCap className="text-gray-400" />
+
+                        <GraduationCap
+                            className="text-gray-400 shrink-0"
+                        />
 
                         <div>
+
                             <p className="text-xs text-gray-500">
-                                Institution
+                                Demo Institution
                             </p>
 
                             <p className="font-medium">
                                 Sir M. Visvesvaraya Institute of Technology
                             </p>
+
                         </div>
+
                     </div>
 
                     <div className="flex items-center gap-3">
+
                         <Building2 className="text-gray-400" />
 
                         <div>
+
                             <p className="text-xs text-gray-500">
                                 Hostel
                             </p>
 
                             <p className="font-medium">
-                                {student.block} · Room {student.room}
+                                {hostelDetails}
                             </p>
+
                         </div>
+
                     </div>
 
                 </div>
 
                 <button
+                    onClick={() => navigate('/student/history')}
+                    className="w-full flex items-center
+                    justify-center gap-2 bg-white
+                    border border-gray-200 rounded-xl py-3
+                    text-primary font-semibold cursor-pointer"
+                >
+                    <CalendarDays size={18} />
+                    View Dining History
+                </button>
+
+                <button
                     onClick={logout}
+                    disabled={loggingOut}
                     className="w-full flex items-center
                     justify-center gap-2 border border-red-300
                     text-red-600 rounded-xl py-3
-                    hover:bg-red-50 cursor-pointer"
+                    hover:bg-red-50 cursor-pointer
+                    disabled:opacity-50"
                 >
-                    <LogOut size={18} />
-                    Sign Out of Portal
+                    {loggingOut ? (
+                        <Loader2
+                            size={18}
+                            className="animate-spin"
+                        />
+                    ) : (
+                        <LogOut size={18} />
+                    )}
+
+                    {loggingOut
+                        ? 'Signing Out...'
+                        : 'Sign Out of Portal'}
+
                 </button>
 
                 <p className="text-center text-xs text-gray-400">
-                    Meal Check · Prototype v1.0
+                    MealCheck · Development Preview
                 </p>
 
             </main>
+
         </div>
     )
 }

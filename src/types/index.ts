@@ -38,3 +38,23 @@ export interface MealFeedback {
     date: string
     studentName: string
 }
+
+export interface MealHistoryRecord {
+    id: string
+    mealId: string
+    mealDate: string
+    status: MealStatus
+    checkedIn: boolean
+    phase: MealPhase | null
+    rating: number | null
+    updatedAt: string
+}
+
+export interface MealHistoryStats {
+    confirmed: number
+    attended: number
+    skipped: number
+    missed: number
+    attendanceRate: number | null
+    averageRating: number | null
+}

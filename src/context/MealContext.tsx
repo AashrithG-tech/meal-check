@@ -409,7 +409,7 @@ export function MealProvider({
         if (role !== 'admin' || !studentId) return
 
         const confirmed = window.confirm(
-            "Reset today's demo meal responses and service controls?"
+            "Reset today's demo meal responses, attendance, feedback and service controls? This cannot be undone."
         )
 
         if (!confirmed) return
@@ -431,8 +431,6 @@ export function MealProvider({
                 .eq('meal_date', today)
 
             if (phaseError) throw phaseError
-
-            localStorage.removeItem('mealcheck-feedback')
         })
     }
 
