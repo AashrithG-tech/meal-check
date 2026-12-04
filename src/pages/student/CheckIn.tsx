@@ -1,10 +1,13 @@
-import { useState } from 'react'
+
+import { useState, useRef } from 'react'
+
 import {
     ArrowLeft,
     QrCode,
     CheckCircle2,
     ShieldCheck,
     AlertCircle,
+    Loader2,
 } from 'lucide-react'
 
 import { useNavigate } from 'react-router-dom'
@@ -17,14 +20,18 @@ export default function CheckIn() {
     const {
         responses,
         checkIn,
-        getMealPhase,
+        isAttendanceOpen,
     } = useMeals()
 
     const [selectedMeal, setSelectedMeal] = useState('')
     const [success, setSuccess] = useState(false)
+    const [submitting, setSubmitting] = useState(false)
+    const [error, setError] = useState('')
+
+    const submittingRef = useRef(false)
 
     const eligibleMeals = meals.filter(meal =>
-        getMealPhase(meal.id) !== 'closed' &&
+        isAttendanceOpen(meal.id) &&
         responses.some(response =>
             response.mealId === meal.id &&
             response.status === 'eating' &&
@@ -36,11 +43,35 @@ export default function CheckIn() {
         meal => meal.id === selectedMeal
     )
 
-    function handleCheckIn() {
-        if (!isEligible) return
+    async function handleCheckIn() {
+        if (!isEligible || submittingRef.current) return
 
-        checkIn(selectedMeal)
-        setSuccess(true)
+        submittingRef.current = true
+        setSubmitting(true)
+        setError('')
+
+        try {
+            const completed = await checkIn(selectedMeal)
+
+            if (completed) {
+                setSuccess(true)
+            } else {
+                setError(
+                    'Check-in could not be completed. Please verify meal availability and try again.'
+                )
+            }
+
+        } catch (error) {
+            console.error('Check-in failed:', error)
+
+            setError(
+                'Unable to complete check-in. Please try again.'
+            )
+
+        } finally {
+            submittingRef.current = false
+            setSubmitting(false)
+        }
     }
 
     return (
@@ -145,9 +176,11 @@ export default function CheckIn() {
                             <select
                                 id="meal-selection"
                                 value={isEligible ? selectedMeal : ''}
-                                onChange={e =>
+                                disabled={submitting}
+                                onChange={e => {
                                     setSelectedMeal(e.target.value)
-                                }
+                                    setError('')
+                                }}
                                 className="w-full bg-white text-dark
                                 rounded-xl p-3 mt-2"
                             >
@@ -168,7 +201,7 @@ export default function CheckIn() {
 
                         </div>
 
-                        {eligibleMeals.length === 0 && (
+                        {eligibleMeals.length === 0 && !submitting && (
                             <div className="flex gap-2 text-sm
                             text-amber-300 mt-4">
 
@@ -179,23 +212,45 @@ export default function CheckIn() {
 
                                 <p>
                                     No eligible meals available.
-                                    You must confirm a meal before
-                                    checking in, and its service
-                                    must not be closed.
+                                    Check-in is only available during
+                                    scheduled service hours for
+                                    confirmed meals.
                                 </p>
 
                             </div>
                         )}
 
+                        {error && (
+                            <div
+                                role="alert"
+                                className="bg-red-500/10
+                                text-red-300 rounded-xl p-3
+                                text-sm mt-4"
+                            >
+                                {error}
+                            </div>
+                        )}
+
                         <button
-                            disabled={!isEligible}
+                            disabled={!isEligible || submitting}
                             onClick={handleCheckIn}
                             className="w-full bg-primary text-white
                             rounded-xl py-3 mt-5 font-semibold
                             cursor-pointer disabled:opacity-40
-                            disabled:cursor-not-allowed"
+                            disabled:cursor-not-allowed
+                            flex items-center justify-center gap-2"
                         >
-                            Simulate Check-In
+                            {submitting ? (
+                                <>
+                                    <Loader2
+                                        size={18}
+                                        className="animate-spin"
+                                    />
+                                    Recording Attendance...
+                                </>
+                            ) : (
+                                'Simulate Check-In'
+                            )}
                         </button>
 
                         <p className="text-xs text-gray-400

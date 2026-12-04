@@ -1,5 +1,6 @@
 
 import { useState } from 'react'
+
 import {
     Users,
     CheckCircle2,
@@ -19,6 +20,7 @@ import { meals } from '../../data/meals'
 import Logo from '../../components/Logo'
 import AdminAnalytics from '../../components/AdminAnalytics'
 import MealControls from '../../components/MealControls'
+import MealScheduleSettings from '../../components/MealScheduleSettings'
 
 const demoCounts: Record<
     string,
@@ -55,6 +57,7 @@ export default function AdminDashboard() {
     const {
         getMealStatus,
         resetResponses,
+        ready,
     } = useMeals()
 
     const [selectedMeal, setSelectedMeal] =
@@ -82,7 +85,9 @@ export default function AdminDashboard() {
         base.pending + Number(status === 'pending')
 
     const buffer = Math.min(10, pending)
+
     const recommended = eating + buffer
+
     const avoided = total - recommended
 
     const reduction =
@@ -104,6 +109,7 @@ export default function AdminDashboard() {
             alert(
                 'Unable to log out. Please try again.'
             )
+
         } finally {
             setLoggingOut(false)
         }
@@ -182,6 +188,7 @@ export default function AdminDashboard() {
                     </button>
 
                 </div>
+
             </header>
 
             {/* Main Content */}
@@ -208,6 +215,16 @@ export default function AdminDashboard() {
                     and one interactive demo student.
 
                 </div>
+
+                {!ready && (
+                    <div className="bg-gray-100 rounded-xl
+                    p-3 text-sm text-gray-600">
+
+                        Synchronizing meal data.
+                        Statistics may be temporarily outdated.
+
+                    </div>
+                )}
 
                 {/* Meal Selection */}
 
@@ -267,7 +284,7 @@ export default function AdminDashboard() {
 
                 </section>
 
-                {/* Food Preparation Recommendations */}
+                {/* Preparation Recommendations */}
 
                 <section className="grid md:grid-cols-2 gap-5">
 
@@ -430,21 +447,30 @@ export default function AdminDashboard() {
 
                 <button
                     onClick={resetResponses}
+                    disabled={!ready}
                     className="flex items-center gap-2
                     text-gray-500 hover:text-red-500
-                    cursor-pointer text-sm"
+                    cursor-pointer text-sm
+                    disabled:opacity-40"
                 >
                     <RotateCcw size={16} />
                     Reset Demo Data
                 </button>
 
-                {/* Existing Components */}
+                {/* Meal Schedule Management */}
+
+                <MealScheduleSettings />
+
+                {/* Manual Service Controls */}
 
                 <MealControls />
+
+                {/* Attendance and Feedback Analytics */}
 
                 <AdminAnalytics />
 
             </main>
+
         </div>
     )
 }
