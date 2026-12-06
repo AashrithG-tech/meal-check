@@ -2,7 +2,9 @@
 
 BEGIN;
 
--- Create one administrator and four students.
+-- =====================================================
+-- 1. ISOLATED TEST FIXTURES
+-- =====================================================
 
 DO $$
 DECLARE
@@ -12,15 +14,61 @@ v_institution UUID;
     v_user UUID;
     v_index INTEGER;
 BEGIN
+INSERT INTO public.institutions (
+    name,
+    slug,
+    timezone
+)
+VALUES (
+           'Analytics Test Institution',
+           'analytics-test',
+           'Asia/Kolkata'
+       )
+    RETURNING id INTO v_institution;
 
-SELECT id INTO STRICT v_institution
-FROM public.institutions
-WHERE slug = 'sir-mvit';
+INSERT INTO public.hostels (
+    institution_id,
+    name,
+    code,
+    capacity
+)
+VALUES (
+           v_institution,
+           'Analytics Test Hostel',
+           'ANALYTICS-01',
+           100
+       )
+    RETURNING id INTO v_hostel;
 
-SELECT id INTO STRICT v_hostel
-FROM public.hostels
-WHERE institution_id = v_institution
-  AND code = 'DEMO-01';
+INSERT INTO public.hostel_meal_schedules (
+    hostel_id,
+    meal_id,
+    declaration_cutoff,
+    service_start,
+    service_end
+)
+VALUES
+    (
+        v_hostel,
+        'breakfast',
+        '06:30',
+        '07:30',
+        '09:30'
+    ),
+    (
+        v_hostel,
+        'lunch',
+        '11:30',
+        '12:30',
+        '14:30'
+    ),
+    (
+        v_hostel,
+        'dinner',
+        '18:30',
+        '19:30',
+        '21:30'
+    );
 
 FOR v_index IN 1..5 LOOP
 
@@ -30,8 +78,12 @@ FOR v_index IN 1..5 LOOP
         )::UUID;
 
 INSERT INTO auth.users (
-    id, aud, role, email,
-    created_at, updated_at
+    id,
+    aud,
+    role,
+    email,
+    created_at,
+    updated_at
 )
 VALUES (
            v_user,
@@ -70,17 +122,38 @@ END LOOP;
 
     PERFORM public.ensure_hostel_meal_sessions(
         v_hostel,
-        (NOW() AT TIME ZONE 'Asia/Kolkata')::DATE
+        (clock_timestamp()
+            AT TIME ZONE 'Asia/Kolkata')::DATE
     );
 
-SELECT id INTO STRICT v_session
+SELECT id
+INTO STRICT v_session
 FROM public.hostel_meal_sessions
 WHERE hostel_id = v_hostel
   AND meal_id = 'dinner'
-  AND meal_date =
-    (NOW() AT TIME ZONE 'Asia/Kolkata')::DATE;
+  AND meal_date = (
+    clock_timestamp()
+    AT TIME ZONE 'Asia/Kolkata'
+    )::DATE;
 
--- Simulate active dinner service.
+IF (
+SELECT COUNT(*)
+FROM public.hostel_meal_session_students
+WHERE session_id = v_session
+    ) IS DISTINCT FROM 4::BIGINT THEN
+    RAISE EXCEPTION 'FAIL: Roster capture';
+END IF;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM public.hostel_meal_sessions
+        WHERE id = v_session
+          AND roster_captured_at IS NOT NULL
+    ) THEN
+        RAISE EXCEPTION 'FAIL: Snapshot timestamp';
+END IF;
+
+    RAISE NOTICE 'PASS: Four students captured';
 
 UPDATE public.hostel_meal_sessions
 SET
@@ -92,11 +165,6 @@ SET
     NOW() + INTERVAL '60 minutes',
     manual_phase = 'open'
 WHERE id = v_session;
-
--- Student 1: confirmed and attended.
--- Student 2: confirmed but not attended.
--- Student 3: skipping.
--- Student 4: no response.
 
 INSERT INTO public.hostel_meal_responses (
     session_id,
@@ -128,13 +196,14 @@ VALUES
         NULL
     );
 
-RAISE NOTICE 'PASS: Analytics fixtures created';
-
+RAISE NOTICE 'PASS: Isolated analytics fixtures created';
 END;
 $$;
 
 
--- Authenticate as administrator.
+-- =====================================================
+-- 2. AUTHENTICATE AS ADMINISTRATOR
+-- =====================================================
 
 SET LOCAL ROLE authenticated;
 
@@ -145,13 +214,14 @@ SELECT set_config(
        );
 
 
--- Verify actual dashboard calculations.
+-- =====================================================
+-- 3. VERIFY ANALYTICS
+-- =====================================================
 
 DO $$
 DECLARE
 v_result RECORD;
 BEGIN
-
 SELECT *
 INTO STRICT v_result
 FROM public.get_hostel_meal_analytics(
@@ -160,46 +230,153 @@ FROM public.get_hostel_meal_analytics(
     )
 WHERE meal_id = 'dinner';
 
-IF v_result.total_students <> 4
-       OR v_result.confirmed_students <> 2
-       OR v_result.skipping_students <> 1
-       OR v_result.pending_students <> 1
+IF v_result.total_students
+           IS DISTINCT FROM 4::BIGINT
+       OR v_result.confirmed_students
+           IS DISTINCT FROM 2::BIGINT
+       OR v_result.skipping_students
+           IS DISTINCT FROM 1::BIGINT
+       OR v_result.pending_students
+           IS DISTINCT FROM 1::BIGINT
     THEN
         RAISE EXCEPTION 'FAIL: Student counts';
 END IF;
 
     RAISE NOTICE 'PASS: Real student counts';
 
-    IF v_result.checked_in_students <> 1
-       OR v_result.awaiting_checkin <> 1
-       OR v_result.no_show_students <> 0
+    IF v_result.checked_in_students
+           IS DISTINCT FROM 1::BIGINT
+       OR v_result.awaiting_checkin
+           IS DISTINCT FROM 1::BIGINT
+       OR v_result.no_show_students
+           IS DISTINCT FROM 0::BIGINT
     THEN
         RAISE EXCEPTION 'FAIL: Attendance counts';
 END IF;
 
     RAISE NOTICE 'PASS: Live attendance counts';
 
-    IF v_result.recommended_portions <> 3
-       OR v_result.potential_portions_saved <> 1
+    IF v_result.recommended_portions
+           IS DISTINCT FROM 3::BIGINT
+       OR v_result.potential_portions_saved
+           IS DISTINCT FROM 1::BIGINT
     THEN
-        RAISE EXCEPTION 'FAIL: Food preparation counts';
+        RAISE EXCEPTION 'FAIL: Preparation counts';
 END IF;
 
     RAISE NOTICE 'PASS: Food preparation calculations';
 
     IF v_result.attendance_rate
-       IS DISTINCT FROM 50.00::NUMERIC
+           IS DISTINCT FROM 50.00::NUMERIC
     THEN
         RAISE EXCEPTION 'FAIL: Attendance rate';
 END IF;
 
     RAISE NOTICE 'PASS: Attendance percentage';
-
 END;
 $$;
 
 
--- Simulate completed dinner service.
+-- =====================================================
+-- 4. DEACTIVATION MUST PRESERVE HISTORICAL TOTALS
+-- =====================================================
+
+SELECT public.set_student_active(
+               '30000000-0000-4000-8000-000000000002',
+               FALSE
+       );
+
+DO $$
+DECLARE
+v_result RECORD;
+BEGIN
+SELECT *
+INTO STRICT v_result
+FROM public.get_hostel_meal_analytics(
+    public.current_hostel_id(),
+    5
+    )
+WHERE meal_id = 'dinner';
+
+IF v_result.total_students
+           IS DISTINCT FROM 4::BIGINT
+       OR v_result.confirmed_students
+           IS DISTINCT FROM 2::BIGINT
+       OR v_result.checked_in_students
+           IS DISTINCT FROM 1::BIGINT
+    THEN
+        RAISE EXCEPTION
+            'FAIL: Deactivation changed historical data';
+END IF;
+
+    RAISE NOTICE
+        'PASS: Deactivation preserves historical analytics';
+END;
+$$;
+
+
+-- =====================================================
+-- 5. DEACTIVATED STUDENT ACCESS
+-- =====================================================
+
+SELECT set_config(
+               'request.jwt.claim.sub',
+               '30000000-0000-4000-8000-000000000002',
+               TRUE
+       );
+
+DO $$
+BEGIN
+    IF public.current_institution_id() IS NOT NULL
+       OR public.current_hostel_id() IS NOT NULL
+    THEN
+        RAISE EXCEPTION
+            'FAIL: Inactive student membership access';
+END IF;
+
+    RAISE NOTICE
+        'PASS: Deactivated student membership blocked';
+END;
+$$;
+
+
+-- =====================================================
+-- 6. REACTIVATE STUDENT
+-- =====================================================
+
+SELECT set_config(
+               'request.jwt.claim.sub',
+               '30000000-0000-4000-8000-000000000001',
+               TRUE
+       );
+
+SELECT public.set_student_active(
+               '30000000-0000-4000-8000-000000000002',
+               TRUE
+       );
+
+SELECT set_config(
+               'request.jwt.claim.sub',
+               '30000000-0000-4000-8000-000000000002',
+               TRUE
+       );
+
+DO $$
+BEGIN
+    IF public.current_institution_id() IS NULL
+       OR public.current_hostel_id() IS NULL
+    THEN
+        RAISE EXCEPTION 'FAIL: Reactivation';
+END IF;
+
+    RAISE NOTICE 'PASS: Reactivation restores membership';
+END;
+$$;
+
+
+-- =====================================================
+-- 7. COMPLETED MEAL ANALYTICS
+-- =====================================================
 
 RESET ROLE;
 
@@ -217,18 +394,20 @@ WHERE hostel_id = (
     WHERE id =
     '30000000-0000-4000-8000-000000000001'
     )
-  AND meal_id = 'dinner'
-  AND meal_date =
-    (NOW() AT TIME ZONE 'Asia/Kolkata')::DATE;
-
+  AND meal_id = 'dinner';
 
 SET LOCAL ROLE authenticated;
+
+SELECT set_config(
+               'request.jwt.claim.sub',
+               '30000000-0000-4000-8000-000000000001',
+               TRUE
+       );
 
 DO $$
 DECLARE
 v_result RECORD;
 BEGIN
-
 SELECT *
 INTO STRICT v_result
 FROM public.get_hostel_meal_analytics(
@@ -237,19 +416,22 @@ FROM public.get_hostel_meal_analytics(
     )
 WHERE meal_id = 'dinner';
 
-IF v_result.no_show_students <> 1
-       OR v_result.awaiting_checkin <> 0
+IF v_result.no_show_students
+           IS DISTINCT FROM 1::BIGINT
+       OR v_result.awaiting_checkin
+           IS DISTINCT FROM 0::BIGINT
     THEN
         RAISE EXCEPTION 'FAIL: No-show calculations';
 END IF;
 
     RAISE NOTICE 'PASS: Completed meal no-show counts';
-
 END;
 $$;
 
 
--- Verify students cannot access admin analytics.
+-- =====================================================
+-- 8. STUDENT AUTHORIZATION
+-- =====================================================
 
 SELECT set_config(
                'request.jwt.claim.sub',
@@ -259,9 +441,7 @@ SELECT set_config(
 
 DO $$
 BEGIN
-
 BEGIN
-
         PERFORM public.get_hostel_meal_analytics(
             public.current_hostel_id(),
             5
@@ -275,12 +455,16 @@ EXCEPTION
             RAISE NOTICE
                 'PASS: Student analytics access blocked';
 END;
-
 END;
 $$;
+
+
+-- =====================================================
+-- 9. CLEANUP
+-- =====================================================
 
 RESET ROLE;
 
 ROLLBACK;
 
-\echo 'SUCCESS: All meal analytics tests passed.'
+\echo 'SUCCESS: All upgraded analytics tests passed.'
