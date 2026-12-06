@@ -197,7 +197,7 @@
   },
 
   "edge_runtime": {
-    "enabled": false,
+    "enabled": true,
     "policy": "per_worker",
     "inspector_port": 8083,
     "deno_version": 2
@@ -217,6 +217,14 @@
 
     "pgdelta": {
       "enabled": true
+    }
+  },
+  "functions": {
+    "provision-student": {
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/provision-student/deno.json",
+      "entrypoint": "./functions/provision-student/index.ts"
     }
   }
 }
