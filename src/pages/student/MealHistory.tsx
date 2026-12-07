@@ -143,7 +143,7 @@ export default function MealHistory() {
     }[] = [
         { value: '7', label: '7 Days' },
         { value: '30', label: '30 Days' },
-        { value: 'all', label: 'All Time' },
+        { value: 'all', label: '90 Days' },
     ]
 
     const statCards = [

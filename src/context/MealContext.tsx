@@ -1,4 +1,3 @@
-
 import {
     createContext,
     useContext,
@@ -20,6 +19,8 @@ import { supabase } from '../lib/supabase'
 import { useAuth } from './AuthContext'
 
 export interface MealScheduleRow {
+    session_id: string
+    hostel_id: string
     meal_id: string
     meal_date: string
     phase: MealPhase
@@ -62,25 +63,11 @@ const MealContext = createContext<MealContextType | undefined>(
     undefined
 )
 
-// Default student meal responses
-
-function initialResponses(): MealResponse[] {
-    return meals.map(meal => ({
-        mealId: meal.id,
-        status: 'pending',
-        checkedIn: false,
-    }))
-}
-
-// Fail-safe default phases
-
 function initialPhases(): Record<string, MealPhase> {
     return Object.fromEntries(
         meals.map(meal => [meal.id, 'closed'])
     )
 }
-
-// Default attendance availability
 
 function initialAttendanceWindows(): Record<string, boolean> {
     return Object.fromEntries(
@@ -93,13 +80,14 @@ export function MealProvider({
                              }: {
     children: ReactNode
 }) {
+
     const { user, profile } = useAuth()
 
     const userId = user?.id
     const role = profile?.role
 
     const [responses, setResponses] =
-        useState<MealResponse[]>(initialResponses)
+        useState<MealResponse[]>([])
 
     const [phases, setPhases] =
         useState<Record<string, MealPhase>>(initialPhases)
@@ -112,12 +100,12 @@ export function MealProvider({
     const [schedules, setSchedules] =
         useState<Record<string, MealScheduleRow>>({})
 
-    const [studentId, setStudentId] =
-        useState<string | null>(null)
-
     const [ready, setReady] = useState(false)
 
     const [syncError, setSyncError] = useState('')
+
+    const [loadedIdentity, setLoadedIdentity] =
+        useState<string | null>(null)
 
     const busy = useRef(false)
     const version = useRef(0)
@@ -126,27 +114,44 @@ export function MealProvider({
         async () => {}
     )
 
-    // Synchronize database records
+    const identity =
+        userId && role
+            ? `${userId}:${role}`
+            : null
+
+    const dataReady =
+        ready &&
+        identity !== null &&
+        loadedIdentity === identity
+
+    // Synchronize the authenticated user's hostel data.
 
     useEffect(() => {
+
         let active = true
         let fetching = false
-        let targetId: string | null = null
 
         version.current++
 
         setReady(false)
-        setStudentId(null)
-        setResponses(initialResponses())
+        setLoadedIdentity(null)
+        setResponses([])
         setPhases(initialPhases())
         setAttendanceWindows(initialAttendanceWindows())
         setSchedules({})
         setSyncError('')
 
-        if (!userId || !role) return
+        if (!userId || !role || !identity) {
+            return
+        }
 
         async function refresh() {
-            if (!active || fetching || busy.current) {
+
+            if (
+                !active ||
+                fetching ||
+                busy.current
+            ) {
                 return
             }
 
@@ -155,107 +160,85 @@ export function MealProvider({
             const currentVersion = version.current
 
             try {
-                // Identify the target student
 
-                if (!targetId) {
-                    if (role === 'student') {
-                        targetId = userId!
-                    } else {
-                        const { data, error } = await supabase
-                            .from('profiles')
-                            .select('id')
-                            .eq('student_id', 'MC-2024-098')
-                            .single()
+                // 1. Resolve the user's authorized hostel.
 
-                        if (error) throw error
-
-                        targetId = data.id
-                    }
-                }
-
-                // Fetch server-controlled meal schedules
-
-                const phaseResult = await supabase.rpc(
-                    'get_meal_schedule_state'
+                const {
+                    data: hostelId,
+                    error: hostelError,
+                } = await supabase.rpc(
+                    'current_hostel_id'
                 )
 
-                if (phaseResult.error) {
-                    throw phaseResult.error
+                if (hostelError) {
+                    throw hostelError
+                }
+
+                if (!hostelId) {
+                    throw new Error(
+                        'No active hostel assigned to this account'
+                    )
+                }
+
+                // 2. Load today's hostel meal sessions.
+
+                const {
+                    data: scheduleData,
+                    error: scheduleError,
+                } = await supabase.rpc(
+                    'get_hostel_meal_state',
+                    {
+                        p_hostel_id: hostelId,
+                    }
+                )
+
+                if (scheduleError) {
+                    throw scheduleError
                 }
 
                 const scheduleRows =
-                    (phaseResult.data ?? []) as MealScheduleRow[]
+                    (scheduleData ?? []) as MealScheduleRow[]
 
-                // Validate schedule completeness
+                // Validate the returned schedule.
+
+                const sessionIds = scheduleRows.map(
+                    row => row.session_id
+                )
+
+                const mealIds = scheduleRows.map(
+                    row => row.meal_id
+                )
 
                 if (
-                    scheduleRows.length !== meals.length ||
-                    !meals.every(meal =>
-                        scheduleRows.some(
-                            row => row.meal_id === meal.id
+                    new Set(sessionIds).size !== sessionIds.length ||
+                    new Set(mealIds).size !== mealIds.length ||
+                    scheduleRows.some(row =>
+                        !row.session_id ||
+                        row.hostel_id !== hostelId ||
+                        !row.meal_date ||
+                        !meals.some(
+                            meal => meal.id === row.meal_id
                         )
                     )
                 ) {
                     throw new Error(
-                        'Incomplete meal schedule'
+                        'Invalid hostel meal schedule'
                     )
                 }
 
-                // Use server-generated Indian date
-
-                const today = scheduleRows[0].meal_date
+                const today = scheduleRows[0]?.meal_date
 
                 if (
-                    !today ||
                     scheduleRows.some(
                         row => row.meal_date !== today
                     )
                 ) {
                     throw new Error(
-                        'Invalid meal schedule date'
+                        'Inconsistent meal schedule date'
                     )
                 }
 
-                // Fetch today's student responses
-
-                const responseResult = await supabase
-                    .from('meal_responses')
-                    .select('meal_id, status, checked_in')
-                    .eq('student_id', targetId)
-                    .eq('meal_date', today)
-
-                if (responseResult.error) {
-                    throw responseResult.error
-                }
-
-                // Ignore outdated requests
-
-                if (
-                    !active ||
-                    currentVersion !== version.current
-                ) {
-                    return
-                }
-
-                // Process student responses
-
-                const nextResponses = initialResponses()
-
-                for (const row of responseResult.data ?? []) {
-                    const response = nextResponses.find(
-                        item => item.mealId === row.meal_id
-                    )
-
-                    if (response) {
-                        response.status =
-                            row.status as MealStatus
-
-                        response.checkedIn =
-                            row.checked_in
-                    }
-                }
-
-                // Process schedules and availability
+                // 3. Initialize server-controlled availability.
 
                 const nextPhases = initialPhases()
 
@@ -265,27 +248,177 @@ export function MealProvider({
                 const nextSchedules:
                     Record<string, MealScheduleRow> = {}
 
-                for (const row of scheduleRows) {
-                    nextPhases[row.meal_id] = row.phase
+                const nextResponses: MealResponse[] = []
 
-                    nextAttendance[row.meal_id] =
-                        row.attendance_open === true
+                let eligibleSessionIds = new Set(
+                    sessionIds
+                )
 
-                    nextSchedules[row.meal_id] = row
+                // 4. Check student eligibility using
+                // historical roster snapshots.
+
+                if (
+                    role === 'student' &&
+                    sessionIds.length > 0
+                ) {
+
+                    const {
+                        data: sessionRecords,
+                        error: sessionError,
+                    } = await supabase
+                        .from('hostel_meal_sessions')
+                        .select('id, roster_captured_at')
+                        .in('id', sessionIds)
+
+                    if (sessionError) {
+                        throw sessionError
+                    }
+
+                    if (
+                        !sessionRecords ||
+                        sessionRecords.length !== sessionIds.length
+                    ) {
+                        throw new Error(
+                            'Unable to verify meal session eligibility'
+                        )
+                    }
+
+                    const {
+                        data: rosterRecords,
+                        error: rosterError,
+                    } = await supabase
+                        .from('hostel_meal_session_students')
+                        .select('session_id')
+                        .eq('student_id', userId!)
+                        .in('session_id', sessionIds)
+
+                    if (rosterError) {
+                        throw rosterError
+                    }
+
+                    const rosterSessionIds = new Set(
+                        (rosterRecords ?? []).map(
+                            row => row.session_id
+                        )
+                    )
+
+                    eligibleSessionIds = new Set(
+                        sessionRecords
+                            .filter(row =>
+                                row.roster_captured_at === null ||
+                                rosterSessionIds.has(row.id)
+                            )
+                            .map(row => row.id)
+                    )
                 }
 
-                // Update application state
+                // 5. Map database sessions to UI meal cards.
 
-                setStudentId(targetId)
+                for (const row of scheduleRows) {
+
+                    const eligible =
+                        role === 'admin' ||
+                        eligibleSessionIds.has(row.session_id)
+
+                    nextPhases[row.meal_id] =
+                        eligible
+                            ? row.phase
+                            : 'closed'
+
+                    nextAttendance[row.meal_id] =
+                        eligible &&
+                        row.attendance_open === true
+
+                    nextSchedules[row.meal_id] = {
+                        ...row,
+                        phase: nextPhases[row.meal_id],
+                        attendance_open:
+                            nextAttendance[row.meal_id],
+                    }
+
+                    if (
+                        role === 'student' &&
+                        eligible
+                    ) {
+                        nextResponses.push({
+                            mealId: row.meal_id,
+                            status: 'pending',
+                            checkedIn: false,
+                        })
+                    }
+                }
+
+                // 6. Load only the authenticated student's
+                // own meal declarations.
+
+                if (
+                    role === 'student' &&
+                    sessionIds.length > 0
+                ) {
+
+                    const {
+                        data: responseData,
+                        error: responseError,
+                    } = await supabase
+                        .from('hostel_meal_responses')
+                        .select(
+                            'session_id, status, checked_in'
+                        )
+                        .eq('student_id', userId!)
+                        .in('session_id', sessionIds)
+
+                    if (responseError) {
+                        throw responseError
+                    }
+
+                    const sessionMap = new Map(
+                        scheduleRows.map(row => [
+                            row.session_id,
+                            row.meal_id,
+                        ])
+                    )
+
+                    for (const row of responseData ?? []) {
+
+                        const mealId = sessionMap.get(
+                            row.session_id
+                        )
+
+                        const response = nextResponses.find(
+                            item => item.mealId === mealId
+                        )
+
+                        if (response) {
+
+                            response.status =
+                                row.status as MealStatus
+
+                            response.checkedIn =
+                                row.checked_in === true
+                        }
+                    }
+                }
+
+                // 7. Ignore stale requests after account changes.
+
+                if (
+                    !active ||
+                    currentVersion !== version.current
+                ) {
+                    return
+                }
+
                 setResponses(nextResponses)
                 setPhases(nextPhases)
                 setAttendanceWindows(nextAttendance)
                 setSchedules(nextSchedules)
 
+                setLoadedIdentity(identity)
                 setReady(true)
                 setSyncError('')
 
             } catch (error) {
+
                 console.error(
                     'Meal synchronization error:',
                     error
@@ -295,8 +428,10 @@ export function MealProvider({
                     active &&
                     currentVersion === version.current
                 ) {
-                    setReady(false)
 
+                    setReady(false)
+                    setResponses([])
+                    setSchedules({})
                     setPhases(initialPhases())
 
                     setAttendanceWindows(
@@ -309,7 +444,9 @@ export function MealProvider({
                 }
 
             } finally {
+
                 fetching = false
+
             }
         }
 
@@ -317,32 +454,62 @@ export function MealProvider({
 
         void refresh()
 
-        // Synchronize every three seconds
+        // Poll the server for changes to schedules
+        // and meal declarations.
 
         const interval = window.setInterval(() => {
-            void refresh()
-        }, 3000)
+
+            if (
+                document.visibilityState === 'visible'
+            ) {
+                void refresh()
+            }
+
+        }, 10000)
+
+        function handleVisibilityChange() {
+
+            if (
+                document.visibilityState === 'visible'
+            ) {
+                void refresh()
+            }
+        }
+
+        document.addEventListener(
+            'visibilitychange',
+            handleVisibilityChange
+        )
 
         return () => {
+
             active = false
 
             version.current++
 
             window.clearInterval(interval)
 
+            document.removeEventListener(
+                'visibilitychange',
+                handleVisibilityChange
+            )
+
             refreshRef.current = async () => {}
+
         }
 
-    }, [userId, role])
+    }, [userId, role, identity])
 
-    // Safely execute database mutations
+    // Execute meal updates safely.
 
     async function mutate(
         operation: () => Promise<void>
     ): Promise<boolean> {
+
         if (busy.current) return false
 
-        if (!ready) {
+        if (!dataReady) {
+
             alert(
                 'Meal data is still loading. Please try again.'
             )
@@ -351,180 +518,227 @@ export function MealProvider({
         }
 
         busy.current = true
-
         version.current++
 
+        const mutationVersion = version.current
+
         try {
+
             await operation()
 
-            return true
+            return mutationVersion === version.current
 
         } catch (error) {
-            console.error('Meal update error:', error)
 
-            alert(
-                'Unable to update meal data. Please try again.'
+            console.error(
+                'Meal update error:',
+                error
             )
+
+            if (
+                mutationVersion === version.current
+            ) {
+
+                alert(
+                    'Unable to update meal data. The meal may no longer be available for this action.'
+                )
+            }
 
             return false
 
         } finally {
+
             busy.current = false
 
             await refreshRef.current()
+
         }
     }
 
-    // Get effective server-controlled phase
+    // Retrieve the effective meal phase.
 
-    function getMealPhase(mealId: string): MealPhase {
-        if (!ready) return 'closed'
+    function getMealPhase(
+        mealId: string
+    ): MealPhase {
+
+        if (!dataReady) return 'closed'
 
         return phases[mealId] ?? 'closed'
     }
 
-    // Get current declaration
+    // Retrieve the student's declaration.
 
-    function getMealStatus(mealId: string): MealStatus {
+    function getMealStatus(
+        mealId: string
+    ): MealStatus {
+
+        if (!dataReady) return 'pending'
+
         return responses.find(
             response => response.mealId === mealId
         )?.status ?? 'pending'
     }
 
-    // Check attendance availability
+    // Check whether attendance is open.
 
-    function isAttendanceOpen(mealId: string): boolean {
+    function isAttendanceOpen(
+        mealId: string
+    ): boolean {
+
         return (
-            ready &&
+            dataReady &&
             attendanceWindows[mealId] === true
         )
     }
 
-    // Student: declare eating or skipping
+    // Student: declare eating or skipping.
 
     async function setMealStatus(
         mealId: string,
         status: MealStatus
     ) {
-        if (role !== 'student' || !userId) return
 
-        const meal = meals.find(
-            m => m.id === mealId
-        )
+        if (
+            role !== 'student' ||
+            !userId ||
+            !dataReady
+        ) return
 
-        if (!meal || meal.locked) return
+        if (
+            status !== 'eating' &&
+            status !== 'skipping' &&
+            status !== 'pending'
+        ) return
 
-        if (getMealPhase(mealId) !== 'open') return
+        const schedule = schedules[mealId]
+
+        if (!schedule) return
+
+        if (
+            getMealPhase(mealId) !== 'open'
+        ) return
 
         const response = responses.find(
-            r => r.mealId === mealId
+            row => row.mealId === mealId
         )
 
-        if (response?.checkedIn) return
+        if (
+            !response ||
+            response.checkedIn
+        ) return
 
         await mutate(async () => {
+
             const { error } = await supabase.rpc(
-                'declare_meal',
+                'declare_hostel_meal',
                 {
-                    p_meal_id: mealId,
+                    p_session_id: schedule.session_id,
                     p_status: status,
                 }
             )
 
             if (error) throw error
+
         })
     }
 
-    // Administrator: control meal phases
+    // Administrator: control the selected meal session.
 
     async function setMealPhase(
         mealId: string,
         phase: MealPhase
     ) {
-        if (role !== 'admin' || !userId) return
 
-        if (!meals.some(meal => meal.id === mealId)) {
-            return
-        }
+        if (
+            role !== 'admin' ||
+            !userId ||
+            !dataReady
+        ) return
+
+        const schedule = schedules[mealId]
+
+        if (!schedule) return
 
         await mutate(async () => {
+
             const { error } = await supabase.rpc(
-                'set_meal_phase',
+                'set_hostel_meal_phase',
                 {
-                    p_meal_id: mealId,
+                    p_session_id: schedule.session_id,
                     p_phase: phase,
                 }
             )
 
             if (error) throw error
+
         })
     }
 
-    // Student: mark attendance
+    // Student: record attendance.
 
     async function checkIn(
         mealId: string
     ): Promise<boolean> {
-        if (role !== 'student' || !userId) {
-            return false
-        }
 
-        if (!isAttendanceOpen(mealId)) {
-            return false
-        }
+        if (
+            role !== 'student' ||
+            !userId ||
+            !dataReady
+        ) return false
+
+        if (
+            !isAttendanceOpen(mealId)
+        ) return false
+
+        const schedule = schedules[mealId]
+
+        if (!schedule) return false
 
         const response = responses.find(
-            r => r.mealId === mealId
+            row => row.mealId === mealId
         )
 
         if (
             !response ||
             response.status !== 'eating' ||
             response.checkedIn
-        ) {
-            return false
-        }
+        ) return false
 
         return mutate(async () => {
+
             const { error } = await supabase.rpc(
-                'check_in_meal',
+                'check_in_hostel_meal',
                 {
-                    p_meal_id: mealId,
+                    p_session_id: schedule.session_id,
                 }
             )
 
             if (error) throw error
+
         })
     }
 
-    // Administrator: reset today's demo records
+    // Preserve interface compatibility while disabling
+    // the destructive prototype reset operation.
 
-    async function resetResponses() {
-        if (role !== 'admin' || !studentId) return
+    function resetResponses() {
 
-        const confirmed = window.confirm(
-            "Reset today's demo meal responses, attendance, feedback and service controls? This cannot be undone."
+        alert(
+            'Demo reset is disabled in the new MealCheck system.'
         )
-
-        if (!confirmed) return
-
-        await mutate(async () => {
-            const { error } = await supabase.rpc(
-                'reset_demo_meals'
-            )
-
-            if (error) throw error
-        })
     }
 
     return (
+
         <MealContext.Provider
             value={{
-                responses,
-                phases,
-                attendanceWindows,
-                schedules,
-                ready,
+                responses: dataReady ? responses : [],
+                phases: dataReady ? phases : initialPhases(),
+                attendanceWindows: dataReady
+                    ? attendanceWindows
+                    : initialAttendanceWindows(),
+                schedules: dataReady ? schedules : {},
+                ready: dataReady,
                 setMealStatus,
                 getMealStatus,
                 getMealPhase,
@@ -534,26 +748,33 @@ export function MealProvider({
                 resetResponses,
             }}
         >
+
             {userId && syncError && (
+
                 <div
                     role="alert"
-                    className="bg-red-50 text-red-700
-                    p-3 text-sm text-center"
+                    className="bg-red-50 text-red-700 p-3 text-sm text-center"
                 >
+
                     {syncError}
+
                 </div>
+
             )}
 
             {children}
 
         </MealContext.Provider>
+
     )
 }
 
 export function useMeals() {
+
     const context = useContext(MealContext)
 
     if (!context) {
+
         throw new Error(
             'useMeals must be used inside MealProvider'
         )
