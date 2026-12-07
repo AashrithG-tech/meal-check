@@ -1,5 +1,4 @@
-
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import {
     Users,
@@ -9,94 +8,377 @@ import {
     ChefHat,
     Leaf,
     LogOut,
-    RotateCcw,
+    Building2,
+    RefreshCw,
+    Loader2,
+    AlertCircle,
+    UserCheck,
+    UserX,
+    Star,
+    CalendarDays,
 } from 'lucide-react'
 
 import { useNavigate } from 'react-router-dom'
-import { useMeals } from '../../context/MealContext'
+
 import { useAuth } from '../../context/AuthContext'
-import { meals } from '../../data/meals'
 
 import Logo from '../../components/Logo'
-import AdminAnalytics from '../../components/AdminAnalytics'
-import MealControls from '../../components/MealControls'
-import MealScheduleSettings from '../../components/MealScheduleSettings'
+import StudentManagement from '../../components/StudentManagement'
+import HostelMealManagement from '../../components/HostelMealManagement'
 
-const demoCounts: Record<
-    string,
-    {
-        eating: number
-        skipping: number
-        pending: number
+import {
+    fetchManagedHostels,
+    fetchHostelAnalytics,
+    fetchFeedbackSummary,
+    fetchStudentStatistics,
+} from '../../lib/admin'
+
+import type {
+    Hostel,
+    HostelMealAnalytics,
+    StudentStatistics,
+    FeedbackSummary,
+} from '../../lib/admin'
+
+const mealOptions = [
+    { id: 'breakfast', label: 'Breakfast' },
+    { id: 'lunch', label: 'Lunch' },
+    { id: 'dinner', label: 'Dinner' },
+]
+
+function displayNumber(
+    value: number | null | undefined
+): string {
+
+    if (value === null || value === undefined) {
+        return '—'
     }
-> = {
-    breakfast: {
-        eating: 139,
-        skipping: 40,
-        pending: 20,
-    },
-    lunch: {
-        eating: 149,
-        skipping: 30,
-        pending: 20,
-    },
-    dinner: {
-        eating: 129,
-        skipping: 50,
-        pending: 20,
-    },
+
+    return Number(value).toLocaleString('en-IN')
 }
 
 export default function AdminDashboard() {
+
     const navigate = useNavigate()
 
-    const {
-        logout: signOut,
-    } = useAuth()
+    const { user, profile, logout: signOut } = useAuth()
 
-    const {
-        getMealStatus,
-        resetResponses,
-        ready,
-    } = useMeals()
+    const userId = user?.id
+
+    const [hostels, setHostels] =
+        useState<Hostel[]>([])
+
+    const [selectedHostel, setSelectedHostel] =
+        useState('')
 
     const [selectedMeal, setSelectedMeal] =
         useState('breakfast')
 
+    const [analytics, setAnalytics] =
+        useState<HostelMealAnalytics[]>([])
+
+    const [studentStats, setStudentStats] =
+        useState<StudentStatistics | null>(null)
+
+    const [feedback, setFeedback] =
+        useState<FeedbackSummary | null>(null)
+
+    const [bufferPercent, setBufferPercent] =
+        useState(5)
+
+    const [hostelsLoading, setHostelsLoading] =
+        useState(true)
+
+    const [loading, setLoading] =
+        useState(true)
+
+    const [refreshing, setRefreshing] =
+        useState(false)
+
     const [loggingOut, setLoggingOut] =
         useState(false)
 
-    const meal = meals.find(
-        m => m.id === selectedMeal
-    )!
+    const [hostelError, setHostelError] =
+        useState('')
 
-    const status = getMealStatus(selectedMeal)
-    const base = demoCounts[selectedMeal]
+    const [error, setError] =
+        useState('')
 
-    const total = 200
+    const [refreshKey, setRefreshKey] =
+        useState(0)
 
-    const eating =
-        base.eating + Number(status === 'eating')
+    const [hostelRefreshKey, setHostelRefreshKey] =
+        useState(0)
 
-    const skipping =
-        base.skipping + Number(status === 'skipping')
+    const [loadedKey, setLoadedKey] =
+        useState('')
 
-    const pending =
-        base.pending + Number(status === 'pending')
+    const dashboardKey =
+        `${userId}:${selectedHostel}:${bufferPercent}`
 
-    const buffer = Math.min(10, pending)
+    const dataReady =
+        !loading &&
+        !error &&
+        loadedKey === dashboardKey
 
-    const recommended = eating + buffer
+    // Load hostels accessible to this administrator.
 
-    const avoided = total - recommended
+    useEffect(() => {
 
-    const reduction =
-        ((avoided / total) * 100).toFixed(1)
+        let active = true
+
+        setHostels([])
+        setSelectedHostel('')
+        setHostelsLoading(true)
+        setHostelError('')
+
+        if (!userId) {
+
+            setHostelsLoading(false)
+
+            return
+        }
+
+        async function loadHostels() {
+
+            try {
+
+                const rows = await fetchManagedHostels()
+
+                if (!active) return
+
+                setHostels(rows)
+
+                setSelectedHostel(
+                    rows[0]?.id ?? ''
+                )
+
+            } catch (error) {
+
+                console.error(
+                    'Hostel loading error:',
+                    error
+                )
+
+                if (active) {
+
+                    setHostelError(
+                        'Unable to load your institution hostels.'
+                    )
+                }
+
+            } finally {
+
+                if (active) {
+                    setHostelsLoading(false)
+                }
+
+            }
+        }
+
+        void loadHostels()
+
+        return () => {
+            active = false
+        }
+
+    }, [userId, hostelRefreshKey])
+
+    // Synchronize real analytics for the selected hostel.
+
+    useEffect(() => {
+
+        let active = true
+        let fetching = false
+
+        setAnalytics([])
+        setStudentStats(null)
+        setFeedback(null)
+        setLoadedKey('')
+        setLoading(true)
+        setError('')
+
+        if (!userId || !selectedHostel) {
+
+            setLoading(false)
+
+            return
+        }
+
+        async function refresh() {
+
+            if (!active || fetching) return
+
+            fetching = true
+
+            setRefreshing(true)
+
+            try {
+
+                const [
+                    mealRows,
+                    statistics,
+                    feedbackSummary,
+                ] = await Promise.all([
+
+                    fetchHostelAnalytics(
+                        selectedHostel,
+                        bufferPercent
+                    ),
+
+                    fetchStudentStatistics(
+                        selectedHostel
+                    ),
+
+                    fetchFeedbackSummary(
+                        selectedHostel,
+                        7
+                    ),
+
+                ])
+
+                if (!active) return
+
+                setAnalytics(mealRows)
+                setStudentStats(statistics)
+                setFeedback(feedbackSummary)
+
+                setLoadedKey(dashboardKey)
+                setError('')
+
+            } catch (error) {
+
+                console.error(
+                    'Administrator synchronization error:',
+                    error
+                )
+
+                if (active) {
+
+                    setError(
+                        'Unable to synchronize administrator data. Please refresh.'
+                    )
+
+                    setLoadedKey('')
+                }
+
+            } finally {
+
+                fetching = false
+
+                if (active) {
+
+                    setLoading(false)
+                    setRefreshing(false)
+
+                }
+            }
+        }
+
+        void refresh()
+
+        const interval = window.setInterval(() => {
+
+            if (
+                document.visibilityState === 'visible'
+            ) {
+                void refresh()
+            }
+
+        }, 15000)
+
+        function handleVisibilityChange() {
+
+            if (
+                document.visibilityState === 'visible'
+            ) {
+                void refresh()
+            }
+        }
+
+        document.addEventListener(
+            'visibilitychange',
+            handleVisibilityChange
+        )
+
+        return () => {
+
+            active = false
+
+            window.clearInterval(interval)
+
+            document.removeEventListener(
+                'visibilitychange',
+                handleVisibilityChange
+            )
+
+        }
+
+    }, [
+        userId,
+        selectedHostel,
+        bufferPercent,
+        refreshKey,
+        dashboardKey,
+    ])
+
+    const hostel = hostels.find(
+        row => row.id === selectedHostel
+    )
+
+    const meal = dataReady
+        ? analytics.find(
+            row => row.meal_id === selectedMeal
+        )
+        : undefined
+
+    const mealLabel =
+        mealOptions.find(
+            row => row.id === selectedMeal
+        )?.label ?? 'Meal'
+
+    const stats = [
+
+        {
+            label: 'Meal Roster',
+            value: meal?.total_students,
+            Icon: Users,
+            color: 'text-blue-600',
+            bg: 'bg-blue-50',
+        },
+
+        {
+            label: 'Confirmed Eating',
+            value: meal?.confirmed_students,
+            Icon: CheckCircle2,
+            color: 'text-green-600',
+            bg: 'bg-green-50',
+        },
+
+        {
+            label: 'Skipping',
+            value: meal?.skipping_students,
+            Icon: XCircle,
+            color: 'text-red-600',
+            bg: 'bg-red-50',
+        },
+
+        {
+            label: 'No Response',
+            value: meal?.pending_students,
+            Icon: Clock,
+            color: 'text-amber-600',
+            bg: 'bg-amber-50',
+        },
+
+    ]
 
     async function logout() {
+
         setLoggingOut(true)
 
         try {
+
             await signOut()
 
             navigate('/', {
@@ -104,70 +386,46 @@ export default function AdminDashboard() {
             })
 
         } catch (error) {
+
             console.error(error)
 
-            alert(
-                'Unable to log out. Please try again.'
-            )
+            alert('Unable to log out.')
 
         } finally {
+
             setLoggingOut(false)
+
         }
     }
 
-    const stats = [
-        {
-            label: 'Total Students',
-            value: total,
-            Icon: Users,
-            color: 'text-blue-600',
-            bg: 'bg-blue-50',
-        },
-        {
-            label: 'Confirmed Eating',
-            value: eating,
-            Icon: CheckCircle2,
-            color: 'text-green-600',
-            bg: 'bg-green-50',
-        },
-        {
-            label: 'Skipping',
-            value: skipping,
-            Icon: XCircle,
-            color: 'text-red-600',
-            bg: 'bg-red-50',
-        },
-        {
-            label: 'No Response',
-            value: pending,
-            Icon: Clock,
-            color: 'text-amber-600',
-            bg: 'bg-amber-50',
-        },
-    ]
-
     return (
+
         <div className="min-h-screen bg-background">
 
             {/* Header */}
 
             <header className="bg-white border-b border-gray-200">
 
-                <div className="max-w-7xl mx-auto px-5 py-4
-                flex items-center justify-between">
+                <div className="max-w-7xl mx-auto px-5 py-4 flex items-center justify-between gap-4">
 
                     <div className="flex items-center gap-3">
 
                         <Logo size="sm" />
 
                         <div>
+
                             <h1 className="font-bold text-lg">
+
                                 Meal Check Admin
+
                             </h1>
 
                             <p className="text-xs text-gray-500">
+
                                 Mess Management Portal
+
                             </p>
+
                         </div>
 
                     </div>
@@ -175,302 +433,786 @@ export default function AdminDashboard() {
                     <button
                         onClick={logout}
                         disabled={loggingOut}
-                        className="flex items-center gap-2
-                        text-gray-500 hover:text-red-500
-                        cursor-pointer text-sm
-                        disabled:opacity-50"
+                        className="flex items-center gap-2 text-gray-500 hover:text-red-500 cursor-pointer text-sm disabled:opacity-50"
                     >
+
                         <LogOut size={18} />
 
-                        {loggingOut
-                            ? 'Logging out...'
-                            : 'Logout'}
+                        {loggingOut ? 'Signing out...' : 'Logout'}
+
                     </button>
 
                 </div>
 
             </header>
 
-            {/* Main Content */}
-
             <main className="max-w-7xl mx-auto px-5 py-8 space-y-6">
 
-                <div>
-                    <h2 className="text-3xl font-bold">
-                        Mess Overview
-                    </h2>
+                {/* Welcome */}
 
-                    <p className="text-gray-500 mt-2">
-                        Monitor meal demand and optimize
-                        food preparation.
-                    </p>
-                </div>
+                <section className="flex flex-wrap items-center justify-between gap-4">
 
-                {/* Prototype Notice */}
+                    <div>
 
-                <div className="bg-amber-50 border border-amber-200
-                text-amber-800 rounded-xl p-3 text-sm">
+                        <p className="text-sm font-medium text-primary">
 
-                    Prototype mode: 199 simulated students
-                    and one interactive demo student.
+                            Administrator workspace
 
-                </div>
+                        </p>
 
-                {!ready && (
-                    <div className="bg-gray-100 rounded-xl
-                    p-3 text-sm text-gray-600">
+                        <h2 className="text-3xl font-bold mt-1">
 
-                        Synchronizing meal data.
-                        Statistics may be temporarily outdated.
+                            Welcome, {profile?.name || 'Administrator'}
+
+                        </h2>
+
+                        <p className="text-sm text-gray-500 mt-2">
+
+                            Monitor real meal demand and plan food preparation.
+
+                        </p>
 
                     </div>
-                )}
 
-                {/* Meal Selection */}
+                    <button
+                        disabled={refreshing || !selectedHostel}
+                        onClick={() =>
+                            setRefreshKey(previous => previous + 1)
+                        }
+                        className="flex items-center gap-2 bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm font-semibold text-primary disabled:opacity-50"
+                    >
 
-                <div className="flex flex-wrap gap-3">
-
-                    {meals.map(item => (
-                        <button
-                            key={item.id}
-                            onClick={() =>
-                                setSelectedMeal(item.id)
+                        <RefreshCw
+                            size={18}
+                            className={
+                                refreshing
+                                    ? 'animate-spin'
+                                    : ''
                             }
-                            className={`px-5 py-3 rounded-xl
-                            font-medium cursor-pointer transition ${
-                                selectedMeal === item.id
-                                    ? 'bg-primary text-white'
-                                    : 'bg-white border border-gray-200'
-                            }`}
-                        >
-                            {item.type}
-                        </button>
-                    ))}
+                        />
 
-                </div>
+                        Refresh Data
 
-                {/* Statistics */}
+                    </button>
 
-                <section className="grid grid-cols-2
-                lg:grid-cols-4 gap-4">
+                </section>
 
-                    {stats.map(
-                        ({ label, value, Icon, color, bg }) => (
+                {/* Hostel selector */}
 
-                            <div
-                                key={label}
-                                className="bg-white rounded-2xl
-                                border border-gray-200 p-5"
+                <section className="bg-white border border-gray-200 rounded-2xl p-5">
+
+                    <div className="flex items-center gap-3 mb-4">
+
+                        <div className="bg-green-50 text-primary p-3 rounded-xl">
+
+                            <Building2 size={22} />
+
+                        </div>
+
+                        <div>
+
+                            <h3 className="font-bold">
+
+                                Hostel Workspace
+
+                            </h3>
+
+                            <p className="text-xs text-gray-500 mt-1">
+
+                                Select a hostel in your institution.
+
+                            </p>
+
+                        </div>
+
+                    </div>
+
+                    {hostelsLoading ? (
+
+                        <p className="text-sm text-gray-500">
+
+                            Loading hostels...
+
+                        </p>
+
+                    ) : hostelError ? (
+
+                        <div role="alert" className="bg-red-50 text-red-600 rounded-xl p-4">
+
+                            <p className="text-sm">{hostelError}</p>
+
+                            <button
+                                onClick={() =>
+                                    setHostelRefreshKey(previous => previous + 1)
+                                }
+                                className="font-semibold text-sm mt-3"
                             >
-                                <div className={`${bg} ${color}
-                                w-11 h-11 rounded-xl flex
-                                items-center justify-center`}>
 
-                                    <Icon size={22} />
+                                Try Again
 
-                                </div>
+                            </button>
 
-                                <p className="text-3xl font-bold mt-4">
-                                    {value}
-                                </p>
+                        </div>
 
-                                <p className="text-sm text-gray-500 mt-1">
-                                    {label}
-                                </p>
+                    ) : hostels.length === 0 ? (
 
-                            </div>
-                        )
+                        <p className="text-sm text-amber-700">
+
+                            No active hostels are available.
+
+                        </p>
+
+                    ) : (
+
+                        <select
+                            aria-label="Select hostel"
+                            value={selectedHostel}
+                            onChange={event =>
+                                setSelectedHostel(event.target.value)
+                            }
+                            className="w-full md:max-w-md border border-gray-200 bg-gray-50 rounded-xl px-4 py-3"
+                        >
+
+                            {hostels.map(row => (
+
+                                <option
+                                    key={row.id}
+                                    value={row.id}
+                                >
+
+                                    {row.name} — {row.code}
+
+                                </option>
+
+                            ))}
+
+                        </select>
+
+                    )}
+
+                    {hostel && (
+
+                        <p className="text-xs text-gray-500 mt-3">
+
+                            Capacity: {
+                            hostel.capacity > 0
+                                ? displayNumber(hostel.capacity)
+                                : 'Not configured'
+                        }
+
+                        </p>
+
                     )}
 
                 </section>
 
-                {/* Preparation Recommendations */}
+                {selectedHostel && (
 
-                <section className="grid md:grid-cols-2 gap-5">
+                    <>
 
-                    <div className="bg-primary text-white
-                    rounded-2xl p-6">
+                        {/* Current student population */}
 
-                        <ChefHat size={30} />
+                        <section className="grid grid-cols-1 sm:grid-cols-3 gap-4">
 
-                        <p className="mt-4 text-sm text-white/85">
-                            Recommended Preparation
-                        </p>
+                            {[
 
-                        <h2 className="text-5xl font-bold mt-2">
-                            {recommended}
-                        </h2>
+                                {
+                                    label: 'Registered Students',
+                                    value: studentStats?.total_students,
+                                },
 
-                        <p className="mt-2">
-                            Meal portions
-                        </p>
+                                {
+                                    label: 'Active Students',
+                                    value: studentStats?.active_students,
+                                },
 
-                        <div className="mt-5 pt-4 border-t
-                        border-white/30 text-sm">
+                                {
+                                    label: 'Inactive Students',
+                                    value: studentStats?.inactive_students,
+                                },
 
-                            {eating} confirmed + {buffer} buffer meals
+                            ].map(item => (
 
-                        </div>
+                                <div
+                                    key={item.label}
+                                    className="bg-white border border-gray-200 rounded-2xl p-5"
+                                >
 
-                    </div>
+                                    <p className="text-sm text-gray-500">
 
-                    <div className="bg-white rounded-2xl
-                    border border-gray-200 p-6">
+                                        {item.label}
 
-                        <Leaf
-                            size={30}
-                            className="text-primary"
-                        />
+                                    </p>
 
-                        <p className="mt-4 text-sm text-gray-500">
-                            Potential Preparation Reduction
-                        </p>
+                                    <p className="text-3xl font-bold mt-3">
 
-                        <h2 className="text-5xl font-bold
-                        text-primary mt-2">
+                                        {dataReady
+                                            ? displayNumber(item.value)
+                                            : '—'}
 
-                            {reduction}%
+                                    </p>
 
-                        </h2>
+                                </div>
 
-                        <p className="text-gray-500 mt-2">
-                            {avoided} fewer portions prepared
-                        </p>
+                            ))}
 
-                        <p className="text-xs text-gray-400 mt-5">
-                            Compared with preparing meals for all
-                            200 registered and simulated students.
-                        </p>
+                        </section>
 
-                    </div>
+                        {/* Meal selector */}
 
-                </section>
+                        <section className="bg-white border border-gray-200 rounded-2xl p-5">
 
-                {/* Meal Demand Distribution */}
+                            <div className="flex items-center gap-2 mb-4">
 
-                <section className="bg-white rounded-2xl
-                border border-gray-200 p-6">
+                                <CalendarDays className="text-primary" size={22} />
 
-                    <h3 className="font-bold text-lg mb-1">
-                        Meal Demand Distribution
-                    </h3>
+                                <h3 className="font-bold text-lg">
 
-                    <p className="text-sm text-gray-500 mb-6">
-                        {meal.type} · {meal.name}
-                    </p>
+                                    Today's Meal Demand
 
-                    <div className="flex h-5 rounded-full overflow-hidden">
+                                </h3>
 
-                        <div
-                            className="bg-primary transition-all"
-                            style={{
-                                width: `${eating / total * 100}%`,
-                            }}
-                        />
+                            </div>
 
-                        <div
-                            className="bg-red-500 transition-all"
-                            style={{
-                                width: `${skipping / total * 100}%`,
-                            }}
-                        />
+                            <div className="grid grid-cols-3 gap-2 bg-gray-100 p-1 rounded-xl">
 
-                        <div
-                            className="bg-amber-400 transition-all"
-                            style={{
-                                width: `${pending / total * 100}%`,
-                            }}
-                        />
+                                {mealOptions.map(option => (
 
-                    </div>
+                                    <button
+                                        key={option.id}
+                                        onClick={() =>
+                                            setSelectedMeal(option.id)
+                                        }
+                                        className={`rounded-lg py-3 text-sm font-semibold transition ${
+                                            selectedMeal === option.id
+                                                ? 'bg-white text-primary shadow-sm'
+                                                : 'text-gray-500'
+                                        }`}
+                                    >
 
-                    <div className="flex flex-wrap gap-5 mt-5 text-sm">
+                                        {option.label}
 
-                        <span className="text-green-600">
-                            ● Eating: {eating}
-                        </span>
+                                    </button>
 
-                        <span className="text-red-500">
-                            ● Skipping: {skipping}
-                        </span>
+                                ))}
 
-                        <span className="text-amber-600">
-                            ● Pending: {pending}
-                        </span>
+                            </div>
 
-                    </div>
+                            {meal && (
 
-                </section>
+                                <div className="flex items-center justify-between gap-3 mt-4">
 
-                {/* Demo Student Response */}
+                                    <p className="text-sm text-gray-500">
 
-                <section className="bg-white rounded-2xl
-                border border-gray-200 p-6">
+                                        {meal.meal_date}
 
-                    <h3 className="font-bold text-lg mb-4">
-                        Demo Student Response
-                    </h3>
+                                    </p>
 
-                    <div className="flex flex-wrap items-center
-                    justify-between gap-4">
+                                    <span className={`text-xs font-semibold capitalize rounded-full px-3 py-1 ${
+                                        meal.phase === 'open'
+                                            ? 'bg-green-50 text-green-700'
+                                            : meal.phase === 'locked'
+                                                ? 'bg-amber-50 text-amber-700'
+                                                : 'bg-gray-100 text-gray-600'
+                                    }`}>
 
-                        <div>
+                                        {meal.phase}
 
-                            <p className="font-semibold">
-                                Devon Lane
-                            </p>
+                                    </span>
 
-                            <p className="text-sm text-gray-500">
-                                MC-2024-098 · Block A · Room 204
-                            </p>
+                                </div>
 
-                        </div>
+                            )}
 
-                        <span className={`capitalize px-4 py-2
-                        rounded-full text-sm font-semibold ${
-                            status === 'eating'
-                                ? 'bg-green-50 text-green-700'
-                                : status === 'skipping'
-                                    ? 'bg-red-50 text-red-600'
-                                    : 'bg-amber-50 text-amber-700'
-                        }`}>
+                        </section>
 
-                            {status}
+                        {loading ? (
 
-                        </span>
+                            <div className="bg-white border border-gray-200 rounded-2xl p-10 text-center">
 
-                    </div>
+                                <Loader2 className="w-9 h-9 text-primary animate-spin mx-auto" />
 
-                </section>
+                                <p className="text-gray-500 text-sm mt-4">
 
-                {/* Reset Demo */}
+                                    Calculating hostel meal analytics...
 
-                <button
-                    onClick={resetResponses}
-                    disabled={!ready}
-                    className="flex items-center gap-2
-                    text-gray-500 hover:text-red-500
-                    cursor-pointer text-sm
-                    disabled:opacity-40"
-                >
-                    <RotateCcw size={16} />
-                    Reset Demo Data
-                </button>
+                                </p>
 
-                {/* Meal Schedule Management */}
+                            </div>
 
-                <MealScheduleSettings />
+                        ) : error ? (
 
-                {/* Manual Service Controls */}
+                            <div role="alert" className="bg-red-50 border border-red-100 rounded-2xl p-5 flex gap-3">
 
-                <MealControls />
+                                <AlertCircle className="text-red-600 shrink-0" />
 
-                {/* Attendance and Feedback Analytics */}
+                                <p className="text-sm text-red-600">
 
-                <AdminAnalytics />
+                                    {error}
+
+                                </p>
+
+                            </div>
+
+                        ) : !meal ? (
+
+                            <div className="bg-white border border-gray-200 rounded-2xl p-8 text-center">
+
+                                <CalendarDays className="text-gray-400 mx-auto" size={36} />
+
+                                <p className="font-semibold mt-4">
+
+                                    No {mealLabel.toLowerCase()} session available
+
+                                </p>
+
+                            </div>
+
+                        ) : (
+
+                            <>
+
+                                {/* Real meal demand */}
+
+                                <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+
+                                    {stats.map(item => (
+
+                                        <div
+                                            key={item.label}
+                                            className="bg-white border border-gray-200 rounded-2xl p-5"
+                                        >
+
+                                            <div className={`w-11 h-11 rounded-xl flex items-center justify-center ${item.bg} ${item.color}`}>
+
+                                                <item.Icon size={22} />
+
+                                            </div>
+
+                                            <p className={`text-3xl font-bold mt-4 ${item.color}`}>
+
+                                                {displayNumber(item.value)}
+
+                                            </p>
+
+                                            <p className="text-sm text-gray-500 mt-1">
+
+                                                {item.label}
+
+                                            </p>
+
+                                        </div>
+
+                                    ))}
+
+                                </section>
+
+                                {/* Historical roster warning */}
+
+                                {meal.total_students === null && (
+
+                                    <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-800">
+
+                                        This session has no complete historical roster.
+                                        Total student counts and preparation
+                                        recommendations are unavailable.
+                                        Confirmed responses are still displayed.
+
+                                    </div>
+
+                                )}
+
+                                {/* Food preparation */}
+
+                                <section className="grid md:grid-cols-2 gap-4">
+
+                                    <div className="bg-dark text-white rounded-2xl p-6">
+
+                                        <div className="flex items-center gap-2 text-primary">
+
+                                            <ChefHat size={23} />
+
+                                            <p className="text-xs font-bold uppercase tracking-wider">
+
+                                                Preparation Planning
+
+                                            </p>
+
+                                        </div>
+
+                                        <p className="text-gray-400 text-sm mt-5">
+
+                                            Recommended portions
+
+                                        </p>
+
+                                        <p className="text-5xl font-bold mt-2">
+
+                                            {displayNumber(
+                                                meal.recommended_portions
+                                            )}
+
+                                        </p>
+
+                                        <p className="text-sm text-gray-400 mt-4">
+
+                                            Based on confirmed declarations
+                                            and a configurable allowance
+                                            for students who have not responded.
+
+                                        </p>
+
+                                        <label
+                                            htmlFor="preparation-buffer"
+                                            className="block text-sm mt-6"
+                                        >
+
+                                            Preparation buffer
+
+                                        </label>
+
+                                        <select
+                                            id="preparation-buffer"
+                                            value={bufferPercent}
+                                            onChange={event =>
+                                                setBufferPercent(
+                                                    Number(event.target.value)
+                                                )
+                                            }
+                                            className="w-full bg-white text-dark rounded-xl p-3 mt-2"
+                                        >
+
+                                            {[0, 5, 10, 15, 20, 30, 50, 100].map(value => (
+
+                                                <option
+                                                    key={value}
+                                                    value={value}
+                                                >
+
+                                                    {value}%
+
+                                                </option>
+
+                                            ))}
+
+                                        </select>
+
+                                    </div>
+
+                                    <div className="bg-green-50 border border-green-200 rounded-2xl p-6">
+
+                                        <div className="flex items-center gap-2 text-green-700">
+
+                                            <Leaf size={23} />
+
+                                            <p className="text-xs font-bold uppercase tracking-wider">
+
+                                                Sustainability Potential
+
+                                            </p>
+
+                                        </div>
+
+                                        <p className="text-sm text-green-700 mt-5">
+
+                                            Potential portions avoided
+
+                                        </p>
+
+                                        <p className="text-5xl font-bold text-green-700 mt-2">
+
+                                            {displayNumber(
+                                                meal.potential_portions_saved
+                                            )}
+
+                                        </p>
+
+                                        <p className="text-sm text-green-700 mt-4">
+
+                                            Estimated difference between
+                                            preparing for the entire meal roster
+                                            and the recommended quantity.
+
+                                        </p>
+
+                                        <p className="text-xs text-green-600 mt-5">
+
+                                            Planning estimate only.
+                                            Actual food waste has not been measured.
+
+                                        </p>
+
+                                    </div>
+
+                                </section>
+
+                                {/* Attendance analytics */}
+
+                                <section className="bg-white border border-gray-200 rounded-2xl p-5">
+
+                                    <h3 className="font-bold text-xl">
+
+                                        Attendance Analytics
+
+                                    </h3>
+
+                                    <p className="text-sm text-gray-500 mt-2">
+
+                                        {mealLabel} attendance records
+
+                                    </p>
+
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mt-5">
+
+                                        {[
+
+                                            {
+                                                label: 'Checked In',
+                                                value: meal.checked_in_students,
+                                                Icon: UserCheck,
+                                                color: 'text-green-600',
+                                            },
+
+                                            {
+                                                label: 'Awaiting Check-In',
+                                                value: meal.awaiting_checkin,
+                                                Icon: Clock,
+                                                color: 'text-amber-600',
+                                            },
+
+                                            {
+                                                label: 'No Shows',
+                                                value: meal.no_show_students,
+                                                Icon: UserX,
+                                                color: 'text-red-600',
+                                            },
+
+                                        ].map(item => (
+
+                                            <div
+                                                key={item.label}
+                                                className="border border-gray-200 rounded-xl p-4"
+                                            >
+
+                                                <item.Icon
+                                                    className={item.color}
+                                                    size={22}
+                                                />
+
+                                                <p className={`font-bold text-3xl mt-3 ${item.color}`}>
+
+                                                    {displayNumber(item.value)}
+
+                                                </p>
+
+                                                <p className="text-sm text-gray-500 mt-1">
+
+                                                    {item.label}
+
+                                                </p>
+
+                                            </div>
+
+                                        ))}
+
+                                    </div>
+
+                                    <div className="flex items-center justify-between gap-3 mt-5 bg-gray-50 rounded-xl p-4">
+
+                                        <p className="text-sm text-gray-600">
+
+                                            Recorded attendance rate
+
+                                        </p>
+
+                                        <p className="font-bold text-lg text-primary">
+
+                                            {meal.attendance_rate === null
+                                                ? '—'
+                                                : `${Number(meal.attendance_rate).toFixed(1)}%`}
+
+                                        </p>
+
+                                    </div>
+
+                                </section>
+
+                            </>
+
+                        )}
+
+                        {/* Real feedback summary */}
+
+                        {dataReady && feedback && (
+
+                            <section className="bg-white border border-gray-200 rounded-2xl p-6">
+
+                                <div className="flex items-center justify-between gap-4">
+
+                                    <div>
+
+                                        <h3 className="font-bold text-xl">
+
+                                            Student Feedback
+
+                                        </h3>
+
+                                        <p className="text-sm text-gray-500 mt-1">
+
+                                            Last 7 days · Selected hostel
+
+                                        </p>
+
+                                    </div>
+
+                                    <Star
+                                        size={28}
+                                        className="text-amber-500"
+                                    />
+
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-4 mt-5">
+
+                                    <div className="bg-gray-50 rounded-xl p-4">
+
+                                        <p className="text-sm text-gray-500">
+
+                                            Average Rating
+
+                                        </p>
+
+                                        <p className="text-3xl font-bold mt-2">
+
+                                            {feedback.average_rating === null
+                                                ? '—'
+                                                : Number(feedback.average_rating).toFixed(1)}
+
+                                        </p>
+
+                                    </div>
+
+                                    <div className="bg-gray-50 rounded-xl p-4">
+
+                                        <p className="text-sm text-gray-500">
+
+                                            Total Reviews
+
+                                        </p>
+
+                                        <p className="text-3xl font-bold mt-2">
+
+                                            {displayNumber(feedback.total_reviews)}
+
+                                        </p>
+
+                                    </div>
+
+                                </div>
+
+                                <div className="space-y-3 mt-6">
+
+                                    {[5, 4, 3, 2, 1].map(rating => {
+
+                                        const counts = [
+                                            feedback.one_star,
+                                            feedback.two_star,
+                                            feedback.three_star,
+                                            feedback.four_star,
+                                            feedback.five_star,
+                                        ]
+
+                                        const count =
+                                            Number(counts[rating - 1])
+
+                                        const total =
+                                            Number(feedback.total_reviews)
+
+                                        const percentage =
+                                            total > 0
+                                                ? count / total * 100
+                                                : 0
+
+                                        return (
+
+                                            <div
+                                                key={rating}
+                                                className="flex items-center gap-3"
+                                            >
+
+                                                <span className="text-sm text-gray-600 w-10 shrink-0">
+
+                                                    {rating} ★
+
+                                                </span>
+
+                                                <div className="flex-1 h-2.5 bg-gray-100 rounded-full overflow-hidden">
+
+                                                    <div
+                                                        className="bg-amber-400 h-full rounded-full"
+                                                        style={{
+                                                            width: `${percentage}%`,
+                                                        }}
+                                                    />
+
+                                                </div>
+
+                                                <span className="text-xs text-gray-500 w-8 text-right">
+
+                                                    {displayNumber(count)}
+
+                                                </span>
+
+                                            </div>
+
+                                        )
+                                    })}
+
+                                </div>
+
+                            </section>
+
+                        )}
+
+                    </>
+
+                )}
+
+                
+                {selectedHostel && (
+                    <HostelMealManagement
+                        key={selectedHostel}
+                        hostelId={selectedHostel}
+                        onUpdated={() =>
+                            setRefreshKey(previous => previous + 1)
+                        }
+                    />
+                )}
+
+
+                {selectedHostel && (
+                    <StudentManagement
+                        key={selectedHostel}
+                        hostelId={selectedHostel}
+                        onUpdated={() =>
+                            setRefreshKey(previous => previous + 1)
+                        }
+                    />
+                )}
+
+<footer className="text-center text-xs text-gray-400 py-6">
+
+                    MealCheck · Institution Meal Management
+
+                    <br />
+
+                    Database-powered analytics · Local development
+
+                </footer>
 
             </main>
 
         </div>
+
     )
 }
