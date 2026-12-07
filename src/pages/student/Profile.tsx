@@ -233,7 +233,7 @@ export default function Profile() {
                 <div>
 
                     <h2 className="font-bold text-lg">
-                        Lifetime Meal Statistics
+                        Last 90 Days Meal Statistics
                     </h2>
 
                     <p className="text-xs text-gray-500 mt-1">

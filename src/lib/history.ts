@@ -1,43 +1,44 @@
-
 import { supabase } from './supabase'
+
 import type {
     MealHistoryRecord,
     MealHistoryStats,
     MealStatus,
-    MealPhase,
 } from '../types'
 
-interface ResponseRow {
-    id: string
+interface HistoryRow {
+    session_id: string
+    hostel_name: string
     meal_id: string
     meal_date: string
     status: MealStatus
     checked_in: boolean
-    updated_at: string
+    checked_in_at: string | null
+    attendance_status:
+        | 'attended'
+        | 'skipped'
+        | 'missed'
+        | 'confirmed'
+        | 'pending'
+    rating: number | null
+    feedback_submitted: boolean
 }
 
-interface PhaseRow {
-    meal_id: string
-    meal_date: string
-    phase: MealPhase
-}
-
-interface RatingRow {
-    meal_id: string
-    meal_date: string
-    rating: number
-}
+const HISTORY_DAYS = 90
 
 export function getHistoryToday(): string {
+
     return new Intl.DateTimeFormat('sv-SE', {
         timeZone: 'Asia/Kolkata',
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',
     }).format(new Date())
+
 }
 
 export function getStartDate(days: number): string {
+
     const date = new Date(
         `${getHistoryToday()}T00:00:00Z`
     )
@@ -47,126 +48,73 @@ export function getStartDate(days: number): string {
     )
 
     return date.toISOString().slice(0, 10)
+
 }
 
 export async function fetchMealHistory(
     studentId: string
 ): Promise<MealHistoryRecord[]> {
 
-    const responses: ResponseRow[] = []
-    const phases: PhaseRow[] = []
-    const ratings: RatingRow[] = []
+    // Verify that the requested identity matches the
+    // currently authenticated student.
 
-    const today = getHistoryToday()
-    const pageSize = 500
+    const {
+        data: { user },
+        error: authError,
+    } = await supabase.auth.getUser()
 
-    // Fetch all response records in batches.
+    if (authError) throw authError
 
-    for (let offset = 0; ; offset += pageSize) {
-        const { data, error } = await supabase
-            .from('meal_responses')
-            .select(`
-                id,
-                meal_id,
-                meal_date,
-                status,
-                checked_in,
-                updated_at
-            `)
-            .eq('student_id', studentId)
-            .lte('meal_date', today)
-            .order('meal_date', { ascending: false })
-            .order('id', { ascending: true })
-            .range(offset, offset + pageSize - 1)
+    if (!user || user.id !== studentId) {
 
-        if (error) throw error
+        throw new Error(
+            'Unauthorized meal history request'
+        )
 
-        const rows = (data ?? []) as ResponseRow[]
-
-        responses.push(...rows)
-
-        if (rows.length < pageSize) break
     }
 
-    if (responses.length === 0) return []
+    // Fetch session-based history through the secure RPC.
+    // The server derives student identity from auth.uid().
 
-    const earliestDate =
-        responses[responses.length - 1].meal_date
-
-    // Fetch service phases for the recorded period.
-
-    for (let offset = 0; ; offset += pageSize) {
-        const { data, error } = await supabase
-            .from('meal_phases')
-            .select('meal_id, meal_date, phase')
-            .gte('meal_date', earliestDate)
-            .lte('meal_date', today)
-            .order('meal_date', { ascending: false })
-            .order('meal_id', { ascending: true })
-            .range(offset, offset + pageSize - 1)
-
-        if (error) throw error
-
-        const rows = (data ?? []) as PhaseRow[]
-
-        phases.push(...rows)
-
-        if (rows.length < pageSize) break
-    }
-
-    // Fetch the student's historical ratings.
-
-    for (let offset = 0; ; offset += pageSize) {
-        const { data, error } = await supabase
-            .from('meal_feedback')
-            .select('meal_id, meal_date, rating')
-            .eq('student_id', studentId)
-            .gte('meal_date', earliestDate)
-            .lte('meal_date', today)
-            .order('meal_date', { ascending: false })
-            .order('meal_id', { ascending: true })
-            .range(offset, offset + pageSize - 1)
-
-        if (error) throw error
-
-        const rows = (data ?? []) as RatingRow[]
-
-        ratings.push(...rows)
-
-        if (rows.length < pageSize) break
-    }
-
-    const phaseMap = new Map(
-        phases.map(row => [
-            `${row.meal_date}-${row.meal_id}`,
-            row.phase,
-        ])
-    )
-
-    const ratingMap = new Map(
-        ratings.map(row => [
-            `${row.meal_date}-${row.meal_id}`,
-            row.rating,
-        ])
-    )
-
-    return responses.map(row => {
-        const key = `${row.meal_date}-${row.meal_id}`
-
-        return {
-            id: row.id,
-            mealId: row.meal_id,
-            mealDate: row.meal_date,
-            status: row.status,
-            checkedIn: row.checked_in,
-            phase: phaseMap.get(key) ?? null,
-            rating: ratingMap.get(key) ?? null,
-            updatedAt: row.updated_at,
+    const { data, error } = await supabase.rpc(
+        'get_student_meal_history',
+        {
+            p_days: HISTORY_DAYS,
         }
-    })
+    )
+
+    if (error) throw error
+
+    const rows = (data ?? []) as HistoryRow[]
+
+    return rows.map(row => ({
+
+        id: row.session_id,
+
+        mealId: row.meal_id,
+
+        mealDate: row.meal_date,
+
+        status: row.status,
+
+        checkedIn: row.checked_in,
+
+        phase:
+            row.attendance_status === 'missed'
+                ? 'closed'
+                : null,
+
+        rating: row.rating,
+
+        updatedAt:
+            row.checked_in_at ??
+            `${row.meal_date}T00:00:00+05:30`,
+
+    }))
+
 }
 
-export function calculateHistoryStats(
+export function getMealHistoryStats(
     records: MealHistoryRecord[]
 ): MealHistoryStats {
 
@@ -189,7 +137,15 @@ export function calculateHistoryStats(
             record.phase === 'closed'
     ).length
 
-    const completed = attended + missed
+    const completedConfirmations =
+        attended + missed
+
+    const attendanceRate =
+        completedConfirmations > 0
+            ? Math.round(
+                attended / completedConfirmations * 100
+            )
+            : null
 
     const ratings = records
         .map(record => record.rating)
@@ -198,23 +154,29 @@ export function calculateHistoryStats(
                 rating !== null
         )
 
+    const averageRating =
+        ratings.length > 0
+            ? Number(
+                (
+                    ratings.reduce(
+                        (sum, rating) => sum + rating,
+                        0
+                    ) / ratings.length
+                ).toFixed(1)
+            )
+            : null
+
     return {
         confirmed,
         attended,
         skipped,
         missed,
-
-        attendanceRate: completed > 0
-            ? Math.round(
-                (attended / completed) * 100
-            )
-            : null,
-
-        averageRating: ratings.length > 0
-            ? ratings.reduce(
-            (sum, rating) => sum + rating,
-            0
-        ) / ratings.length
-            : null,
+        attendanceRate,
+        averageRating,
     }
+
+
+
 }
+
+export { getMealHistoryStats as calculateHistoryStats }
