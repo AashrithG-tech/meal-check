@@ -262,3 +262,6 @@ RESET ROLE;
 ROLLBACK;
 
 \echo 'SUCCESS: All student management tests passed.'
+-- MealCheck TAP compatibility
+\echo 1..1
+\echo ok 1 - student_management SQL assertions completed

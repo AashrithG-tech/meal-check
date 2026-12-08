@@ -425,3 +425,6 @@ RESET ROLE;
 ROLLBACK;
 
 \echo 'SUCCESS: Historical roster and schedule tests passed.'
+-- MealCheck TAP compatibility
+\echo 1..1
+\echo ok 1 - historical_roster SQL assertions completed

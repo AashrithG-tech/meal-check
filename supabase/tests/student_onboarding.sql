@@ -358,3 +358,6 @@ RESET ROLE;
 ROLLBACK;
 
 \echo 'SUCCESS: All student onboarding validation tests passed.'
+-- MealCheck TAP compatibility
+\echo 1..1
+\echo ok 1 - student_onboarding SQL assertions completed

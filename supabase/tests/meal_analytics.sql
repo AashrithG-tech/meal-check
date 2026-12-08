@@ -468,3 +468,6 @@ RESET ROLE;
 ROLLBACK;
 
 \echo 'SUCCESS: All upgraded analytics tests passed.'
+-- MealCheck TAP compatibility
+\echo 1..1
+\echo ok 1 - meal_analytics SQL assertions completed

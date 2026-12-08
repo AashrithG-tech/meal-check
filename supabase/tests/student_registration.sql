@@ -230,3 +230,6 @@ $$;
 ROLLBACK;
 
 \echo 'SUCCESS: All student registration tests passed.'
+-- MealCheck TAP compatibility
+\echo 1..1
+\echo ok 1 - student_registration SQL assertions completed

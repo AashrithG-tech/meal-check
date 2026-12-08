@@ -11,14 +11,37 @@ v_institution UUID;
     n INTEGER;
 BEGIN
 
-SELECT id INTO STRICT v_institution
-FROM public.institutions
-WHERE slug = 'sir-mvit';
+INSERT INTO public.institutions (
+    name, slug, timezone
+)
+VALUES (
+    'Isolated Regression Institution',
+    'feedback-regression',
+    'Asia/Kolkata'
+)
+RETURNING id INTO v_institution;
 
-SELECT id INTO STRICT v_hostel
-FROM public.hostels
-WHERE institution_id = v_institution
-  AND code = 'DEMO-01';
+INSERT INTO public.hostels (
+    institution_id, name, code
+)
+VALUES (
+    v_institution,
+    'Isolated Regression Hostel',
+    'REGRESSION-01'
+)
+RETURNING id INTO v_hostel;
+
+INSERT INTO public.hostel_meal_schedules (
+    hostel_id,
+    meal_id,
+    declaration_cutoff,
+    service_start,
+    service_end
+)
+VALUES
+    (v_hostel, 'breakfast', '06:30', '07:30', '09:30'),
+    (v_hostel, 'lunch', '11:30', '12:30', '14:30'),
+    (v_hostel, 'dinner', '18:30', '19:30', '21:30');
 
 FOR n IN 1..3 LOOP
 
@@ -264,3 +287,6 @@ RESET ROLE;
 ROLLBACK;
 
 \echo 'SUCCESS: All feedback and history tests passed.'
+-- MealCheck TAP compatibility
+\echo 1..1
+\echo ok 1 - feedback_history SQL assertions completed
