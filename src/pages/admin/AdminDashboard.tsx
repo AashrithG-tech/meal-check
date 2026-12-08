@@ -23,6 +23,7 @@ import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../../context/AuthContext'
 
 import Logo from '../../components/Logo'
+import HostelMenuManagement from '../../components/HostelMenuManagement'
 import StudentManagement from '../../components/StudentManagement'
 import HostelMealManagement from '../../components/HostelMealManagement'
 
@@ -1197,6 +1198,14 @@ export default function AdminDashboard() {
                         onUpdated={() =>
                             setRefreshKey(previous => previous + 1)
                         }
+                    />
+                )}
+
+
+                {selectedHostel && (
+                    <HostelMenuManagement
+                        key={selectedHostel}
+                        hostelId={selectedHostel}
                     />
                 )}
 

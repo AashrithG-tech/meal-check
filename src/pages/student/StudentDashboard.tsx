@@ -17,7 +17,7 @@ import { meals } from '../../data/meals'
 import { useMeals } from '../../context/MealContext'
 import { useAuth } from '../../context/AuthContext'
 
-import MealCard from '../../components/MealCard'
+import StudentMealMenuCards from '../../components/StudentMealMenuCards'
 import Logo from '../../components/Logo'
 
 export default function StudentDashboard() {
@@ -420,23 +420,11 @@ export default function StudentDashboard() {
 
                                 Meal timings and availability are
                                 synchronized with your hostel.
-                                Menu descriptions are currently
-                                illustrative.
+                                Food menus are provided by your hostel.
 
                             </p>
 
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-
-                                {availableMeals.map(meal => (
-
-                                    <MealCard
-                                        key={meal.id}
-                                        meal={meal}
-                                    />
-
-                                ))}
-
-                            </div>
+                            <StudentMealMenuCards availableMeals={availableMeals} />
 
                         </>
 
