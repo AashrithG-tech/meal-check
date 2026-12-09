@@ -1,4 +1,5 @@
-import { useState, useRef } from 'react'
+import { useState } from 'react'
+import MealQRScanner from '../../components/MealQRScanner'
 
 import {
     ArrowLeft,
@@ -26,7 +27,6 @@ export default function CheckIn() {
         responses,
         schedules,
         ready,
-        checkIn,
         isAttendanceOpen,
     } = useMeals()
 
@@ -36,12 +36,10 @@ export default function CheckIn() {
     const [successfulMeal, setSuccessfulMeal] =
         useState<string | null>(null)
 
-    const [submitting, setSubmitting] =
-        useState(false)
-
-    const [error, setError] = useState('')
-
-    const submittingRef = useRef(false)
+    const [scannerMeal, setScannerMeal] = useState<{
+        sessionId: string
+        type: string
+    } | null>(null)
 
     const studentName =
         profile?.name || 'Student'
@@ -97,52 +95,14 @@ export default function CheckIn() {
         }`
     }
 
-    async function handleCheckIn() {
+    function handleCheckIn() {
 
-        if (
-            submittingRef.current ||
-            !ready ||
-            !selectedMeal
-        ) return
+        if (!ready || !selectedMeal) return
 
-        setError('')
-        setSubmitting(true)
-
-        submittingRef.current = true
-
-        try {
-
-            // Only report success after the database
-            // accepts the attendance request.
-
-            const recorded = await checkIn(
-                selectedMeal.id
-            )
-
-            if (!recorded) {
-
-                setError(
-                    'Check-in could not be completed. Your meal may no longer be eligible for attendance.'
-                )
-
-                return
-            }
-
-            setSuccessfulMeal(selectedMeal.type)
-            setSelectedSessionId('')
-
-        } catch {
-
-            setError(
-                'Unable to record attendance. Please try again.'
-            )
-
-        } finally {
-
-            submittingRef.current = false
-            setSubmitting(false)
-
-        }
+        setScannerMeal({
+            sessionId: selectedMeal.sessionId,
+            type: selectedMeal.type,
+        })
     }
 
     return (
@@ -153,7 +113,7 @@ export default function CheckIn() {
 
                 <button
                     onClick={() => navigate('/student')}
-                    disabled={submitting}
+                    disabled={Boolean(scannerMeal)}
                     className="flex items-center gap-2 text-gray-500 mb-6 cursor-pointer disabled:opacity-50"
                 >
 
@@ -163,7 +123,19 @@ export default function CheckIn() {
 
                 </button>
 
-                {successfulMeal ? (
+                {scannerMeal ? (
+
+                    <MealQRScanner
+                        sessionId={scannerMeal.sessionId}
+                        onCancel={() => setScannerMeal(null)}
+                        onSuccess={() => {
+                            setSuccessfulMeal(scannerMeal.type)
+                            setSelectedSessionId('')
+                            setScannerMeal(null)
+                        }}
+                    />
+
+                ) : successfulMeal ? (
 
                     /* Successful attendance */
 
@@ -198,7 +170,7 @@ export default function CheckIn() {
                         </div>
 
                         <button
-                            onClick={() => navigate('/student')}
+                            onClick={() => window.location.assign('/student')}
                             className="w-full bg-primary text-white rounded-xl py-3 mt-6 font-semibold cursor-pointer"
                         >
 
@@ -209,8 +181,7 @@ export default function CheckIn() {
                         <button
                             onClick={() => {
 
-                                setSuccessfulMeal(null)
-                                setError('')
+                                window.location.reload()
 
                             }}
                             className="w-full border border-gray-200 rounded-xl py-3 mt-3 cursor-pointer"
@@ -349,7 +320,7 @@ export default function CheckIn() {
                                     <select
                                         id="meal-selection"
                                         disabled={
-                                            submitting ||
+                                            Boolean(scannerMeal) ||
                                             eligibleMeals.length === 0
                                         }
                                         value={
@@ -363,7 +334,7 @@ export default function CheckIn() {
                                                 event.target.value
                                             )
 
-                                            setError('')
+                                            setScannerMeal(null)
 
                                         }}
                                         className="w-full bg-white text-dark rounded-xl p-3 mt-2 disabled:opacity-50"
@@ -458,40 +429,17 @@ export default function CheckIn() {
 
                                 )}
 
-                                {error && (
-
-                                    <div
-                                        role="alert"
-                                        className="bg-red-500/10 text-red-300 rounded-xl p-3 text-sm mt-4"
-                                    >
-
-                                        {error}
-
-                                    </div>
-
-                                )}
-
                                 <button
                                     disabled={
-                                        !selectedMeal ||
-                                        submitting
+                                        !selectedMeal || Boolean(scannerMeal)
                                     }
                                     onClick={handleCheckIn}
                                     className="w-full bg-primary text-white rounded-xl py-3 mt-5 font-semibold cursor-pointer flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed"
                                 >
 
-                                    {submitting && (
+                                    
 
-                                        <Loader2
-                                            size={18}
-                                            className="animate-spin"
-                                        />
-
-                                    )}
-
-                                    {submitting
-                                        ? 'Recording attendance...'
-                                        : 'Confirm Check-In'}
+                                    Scan Attendance QR
 
                                 </button>
 
@@ -501,9 +449,7 @@ export default function CheckIn() {
 
                         <p className="text-xs text-gray-400 text-center mt-5 leading-relaxed">
 
-                            Self-service attendance.
-                            Physical presence verification
-                            is not enabled yet.
+                            Scan the live QR displayed at your mess. Attendance is validated by the server.
 
                         </p>
 

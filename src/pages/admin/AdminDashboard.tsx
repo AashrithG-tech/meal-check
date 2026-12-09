@@ -24,6 +24,8 @@ import { useAuth } from '../../context/AuthContext'
 
 import Logo from '../../components/Logo'
 import HostelMenuManagement from '../../components/HostelMenuManagement'
+import HostelQRAttendance from '../../components/HostelQRAttendance'
+import HostelWasteManagement from '../../components/HostelWasteManagement'
 import StudentManagement from '../../components/StudentManagement'
 import HostelMealManagement from '../../components/HostelMealManagement'
 
@@ -337,6 +339,22 @@ export default function AdminDashboard() {
         mealOptions.find(
             row => row.id === selectedMeal
         )?.label ?? 'Meal'
+
+    const declarationCoverage =
+        meal &&
+        meal.total_students !== null &&
+        Number(meal.total_students) > 0
+            ? Math.min(
+                100,
+                Math.max(
+                    0,
+                    (
+                        Number(meal.confirmed_students) +
+                        Number(meal.skipping_students)
+                    ) / Number(meal.total_students) * 100
+                )
+            )
+            : null
 
     const stats = [
 
@@ -857,11 +875,56 @@ export default function AdminDashboard() {
 
                                         <p className="text-sm text-gray-400 mt-4">
 
-                                            Based on confirmed declarations
-                                            and a configurable allowance
-                                            for students who have not responded.
+                                            {meal.phase === 'closed'
+                                                ? 'Meal service has ended. Live preparation recommendations are no longer available.'
+                                                : meal.total_students === null
+                                                    ? 'Preparation planning requires a complete meal roster.'
+                                                    : 'Includes all confirmed and undecided students, plus an optional additional reserve capped at the meal roster.'}
 
                                         </p>
+
+                                        {meal.phase !== 'closed' &&
+                                            declarationCoverage !== null && (
+
+                                            <div className="mt-5 bg-white/10 rounded-xl p-4">
+
+                                                <div className="flex items-center justify-between gap-2 text-sm">
+
+                                                    <span>Declaration coverage</span>
+
+                                                    <span className="font-bold">
+                                                        {declarationCoverage.toFixed(1)}%
+                                                    </span>
+
+                                                </div>
+
+                                                <div className="h-2 bg-white/10 rounded-full overflow-hidden mt-3">
+
+                                                    <div
+                                                        className="h-full bg-primary rounded-full"
+                                                        style={{
+                                                            width: `${declarationCoverage}%`,
+                                                        }}
+                                                    />
+
+                                                </div>
+
+                                                {declarationCoverage < 75 && (
+
+                                                    <p className="text-xs text-amber-300 mt-3 leading-relaxed">
+
+                                                        Low response coverage.
+                                                        Reserve capacity for undecided
+                                                        students and confirm demand
+                                                        with mess staff.
+
+                                                    </p>
+
+                                                )}
+
+                                            </div>
+
+                                        )}
 
                                         <label
                                             htmlFor="preparation-buffer"
@@ -874,6 +937,10 @@ export default function AdminDashboard() {
 
                                         <select
                                             id="preparation-buffer"
+                                            disabled={
+                                                meal.phase === 'closed' ||
+                                                meal.total_students === null
+                                            }
                                             value={bufferPercent}
                                             onChange={event =>
                                                 setBufferPercent(
@@ -916,7 +983,7 @@ export default function AdminDashboard() {
 
                                         <p className="text-sm text-green-700 mt-5">
 
-                                            Potential portions avoided
+                                            Estimated avoidable portions
 
                                         </p>
 
@@ -938,8 +1005,9 @@ export default function AdminDashboard() {
 
                                         <p className="text-xs text-green-600 mt-5">
 
-                                            Planning estimate only.
-                                            Actual food waste has not been measured.
+                                            Planning estimate only, not verified savings.
+                                            Actual discarded food is recorded
+                                            separately in Food Waste Management.
 
                                         </p>
 
@@ -1209,7 +1277,22 @@ export default function AdminDashboard() {
                     />
                 )}
 
-<footer className="text-center text-xs text-gray-400 py-6">
+
+                {selectedHostel && (
+                    <HostelQRAttendance
+                        key={selectedHostel}
+                        hostelId={selectedHostel}
+                    />
+                )}
+
+{selectedHostel && (
+                    <HostelWasteManagement
+                        key={selectedHostel}
+                        hostelId={selectedHostel}
+                    />
+                )}
+
+                <footer className="text-center text-xs text-gray-400 py-6">
 
                     MealCheck · Institution Meal Management
 

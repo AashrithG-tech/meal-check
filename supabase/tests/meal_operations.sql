@@ -2,6 +2,32 @@
 
 BEGIN;
 
+-- Internal attendance engine test wrapper
+-- Exists only inside this rolled-back test transaction.
+
+CREATE FUNCTION public.test_only_check_in_hostel_meal(
+    p_session_id UUID
+)
+RETURNS VOID
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+BEGIN
+    PERFORM public.check_in_hostel_meal(p_session_id);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION
+    public.test_only_check_in_hostel_meal(UUID)
+FROM PUBLIC, anon, authenticated;
+
+GRANT EXECUTE ON FUNCTION
+    public.test_only_check_in_hostel_meal(UUID)
+TO authenticated;
+
+
+
 -- Create temporary test fixtures.
 -- All changes are rolled back after testing.
 
@@ -232,7 +258,7 @@ END IF;
 
 BEGIN
 
-        PERFORM public.check_in_hostel_meal(v_session);
+        PERFORM public.test_only_check_in_hostel_meal(v_session);
 
         RAISE EXCEPTION 'FAIL: Early attendance accepted';
 
@@ -323,7 +349,7 @@ WHERE hostel_id = public.current_hostel_id()
   AND meal_date =
     (NOW() AT TIME ZONE 'Asia/Kolkata')::DATE;
 
-PERFORM public.check_in_hostel_meal(v_session);
+PERFORM public.test_only_check_in_hostel_meal(v_session);
 
     IF NOT EXISTS (
         SELECT 1
@@ -342,7 +368,7 @@ END IF;
 
 BEGIN
 
-        PERFORM public.check_in_hostel_meal(v_session);
+        PERFORM public.test_only_check_in_hostel_meal(v_session);
 
         RAISE EXCEPTION 'FAIL: Duplicate attendance accepted';
 
