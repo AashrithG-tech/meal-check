@@ -1,3 +1,4 @@
+import NotificationCentre from '../../components/NotificationCentre'
 import { useEffect, useState } from 'react'
 
 import {
@@ -515,6 +516,10 @@ export default function AdminDashboard() {
                     </button>
 
                 </section>
+
+                {/* Administrator notifications */}
+
+                <NotificationCentre />
 
                 {/* Hostel selector */}
 

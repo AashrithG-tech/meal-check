@@ -1,5 +1,4 @@
 import {
-    Bell,
     QrCode,
     Leaf,
     CalendarDays,
@@ -18,6 +17,7 @@ import { useMeals } from '../../context/MealContext'
 import { useAuth } from '../../context/AuthContext'
 
 import StudentMealMenuCards from '../../components/StudentMealMenuCards'
+import NotificationBell from '../../components/NotificationBell'
 import Logo from '../../components/Logo'
 
 export default function StudentDashboard() {
@@ -138,25 +138,12 @@ export default function StudentDashboard() {
 
                     <div className="flex items-center gap-4">
 
-                        <button
-                            onClick={() =>
-                                navigate('/student/notifications')
-                            }
-                            aria-label="Notifications"
-                            className="relative text-gray-500 hover:text-primary cursor-pointer"
-                        >
+                        {/* Real database-backed unread notifications */}
 
-                            <Bell size={21} />
-
-                            {ready && pending > 0 && (
-
-                                <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-red-500 rounded-full border border-white" />
-
-                            )}
-
-                        </button>
+                        <NotificationBell />
 
                         <button
+                            type="button"
                             onClick={logout}
                             aria-label="Sign out"
                             className="text-gray-500 hover:text-red-500 cursor-pointer"
@@ -305,6 +292,7 @@ export default function StudentDashboard() {
                 {/* Attendance entry point */}
 
                 <button
+                    type="button"
                     onClick={() =>
                         navigate('/student/check-in')
                     }
@@ -424,7 +412,9 @@ export default function StudentDashboard() {
 
                             </p>
 
-                            <StudentMealMenuCards availableMeals={availableMeals} />
+                            <StudentMealMenuCards
+                                availableMeals={availableMeals}
+                            />
 
                         </>
 
