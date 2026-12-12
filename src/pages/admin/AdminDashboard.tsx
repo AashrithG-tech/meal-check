@@ -1,4 +1,8 @@
+import  useUnreadNotifications  from '../../hooks/useUnreadNotifications'
+import ThemeToggle from '../../components/ThemeToggle'
 import NotificationCentre from '../../components/NotificationCentre'
+import HostelReports from '../../components/HostelReports'
+import HostelParticipationReport from '../../components/HostelParticipationReport'
 import { useEffect, useState } from 'react'
 
 import {
@@ -17,6 +21,11 @@ import {
     UserX,
     Star,
     CalendarDays,
+    LayoutDashboard,
+    Bell,
+    Utensils,
+    QrCode,
+    BarChart3,
 } from 'lucide-react'
 
 import { useNavigate } from 'react-router-dom'
@@ -44,6 +53,19 @@ import type {
     FeedbackSummary,
 } from '../../lib/admin'
 
+const workspaces = [
+    { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
+    { id: 'students', label: 'Students', Icon: Users },
+    { id: 'meals', label: 'Meal Management', Icon: CalendarDays },
+    { id: 'menus', label: 'Menus', Icon: Utensils },
+    { id: 'attendance', label: 'QR Attendance', Icon: QrCode },
+    { id: 'sustainability', label: 'Sustainability', Icon: Leaf },
+    { id: 'reports', label: 'Reports', Icon: BarChart3 },
+    { id: 'notifications', label: 'Notifications', Icon: Bell },
+] as const
+
+type Workspace = typeof workspaces[number]['id']
+
 const mealOptions = [
     { id: 'breakfast', label: 'Breakfast' },
     { id: 'lunch', label: 'Lunch' },
@@ -68,6 +90,22 @@ export default function AdminDashboard() {
     const { user, profile, logout: signOut } = useAuth()
 
     const userId = user?.id
+
+    const unreadNotifications = useUnreadNotifications()
+
+    const [workspace, setWorkspace] =
+        useState<Workspace>('overview')
+
+    function openWorkspace(value: Workspace) {
+
+        setWorkspace(value)
+
+        window.scrollTo({
+            top: 0,
+            behavior: 'auto',
+        })
+
+    }
 
     const [hostels, setHostels] =
         useState<Hostel[]>([])
@@ -450,6 +488,37 @@ export default function AdminDashboard() {
 
                     </div>
 
+                    <div className="flex items-center gap-3">
+
+                        <ThemeToggle />
+
+                        <button
+                            type="button"
+                            aria-label={
+                                unreadNotifications === null
+                                    ? 'Open notifications'
+                                    : `Open notifications (${unreadNotifications} unread)`
+                            }
+                            title="Notifications"
+                            onClick={() => openWorkspace('notifications')}
+                            className="relative p-2.5 rounded-xl border border-gray-200 hover:bg-green-50 text-primary"
+                        >
+
+                            <Bell size={21} />
+
+                            {unreadNotifications !== null &&
+                                unreadNotifications > 0 && (
+                                <span className="absolute -top-2 -right-2 min-w-5 h-5 px-1 rounded-full bg-red-500 text-white text-[10px] font-bold flex items-center justify-center">
+
+                                    {unreadNotifications > 99
+                                        ? '99+'
+                                        : unreadNotifications}
+
+                                </span>
+                            )}
+
+                        </button>
+
                     <button
                         onClick={logout}
                         disabled={loggingOut}
@@ -462,11 +531,57 @@ export default function AdminDashboard() {
 
                     </button>
 
+                    </div>
+
                 </div>
 
             </header>
 
-            <main className="max-w-7xl mx-auto px-5 py-8 space-y-6">
+            <div className="max-w-[1600px] mx-auto px-4 lg:px-6 py-6 grid grid-cols-1 lg:grid-cols-[235px_minmax(0,1fr)] gap-6">
+
+                <aside className="lg:sticky lg:top-6 lg:self-start bg-white border border-gray-200 rounded-2xl p-3">
+
+                    <p className="px-3 py-3 text-xs font-bold uppercase tracking-wider text-gray-400">
+
+                        Workspace
+
+                    </p>
+
+                    <nav
+                        aria-label="Administrator workspace"
+                        className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-1"
+                    >
+
+                        {workspaces.map(item => (
+
+                            <button
+                                key={item.id}
+                                type="button"
+                                aria-current={workspace === item.id ? 'page' : undefined}
+                                onClick={() => openWorkspace(item.id)}
+                                className={`flex items-center gap-2 rounded-xl px-3 py-3 text-left text-xs lg:text-sm font-medium transition ${
+                                    workspace === item.id
+                                        ? 'bg-green-50 text-primary'
+                                        : 'text-gray-600 hover:bg-gray-50'
+                                }`}
+                            >
+
+                                <item.Icon
+                                    size={19}
+                                    className="shrink-0"
+                                />
+
+                                <span>{item.label}</span>
+
+                            </button>
+
+                        ))}
+
+                    </nav>
+
+                </aside>
+
+                <main className="min-w-0 space-y-6">
 
                 {/* Welcome */}
 
@@ -482,19 +597,26 @@ export default function AdminDashboard() {
 
                         <h2 className="text-3xl font-bold mt-1">
 
-                            Welcome, {profile?.name || 'Administrator'}
+                            {workspace === 'overview'
+                                ? `Welcome, ${profile?.name || 'Administrator'}`
+                                : workspaces.find(item => item.id === workspace)?.label}
 
                         </h2>
 
                         <p className="text-sm text-gray-500 mt-2">
 
-                            Monitor real meal demand and plan food preparation.
+                            {workspace === 'overview'
+                                ? 'Monitor real meal demand and plan food preparation.'
+                                : workspace === 'notifications'
+                                    ? 'Notifications across your institution.'
+                                    : 'Manage operations for your selected hostel.'}
 
                         </p>
 
                     </div>
 
                     <button
+                        hidden={workspace !== 'overview' && workspace !== 'reports'}
                         disabled={refreshing || !selectedHostel}
                         onClick={() =>
                             setRefreshKey(previous => previous + 1)
@@ -511,19 +633,26 @@ export default function AdminDashboard() {
                             }
                         />
 
-                        Refresh Data
+                        Refresh Analytics
 
                     </button>
 
                 </section>
 
-                {/* Administrator notifications */}
+                {/* Dedicated notifications workspace */}
 
-                <NotificationCentre />
+                <div hidden={workspace !== 'notifications'}>
+
+                    <NotificationCentre />
+
+                </div>
 
                 {/* Hostel selector */}
 
-                <section className="bg-white border border-gray-200 rounded-2xl p-5">
+                <section
+                    hidden={workspace === 'notifications'}
+                    className="bg-white border border-gray-200 rounded-2xl p-5"
+                >
 
                     <div className="flex items-center gap-3 mb-4">
 
@@ -633,6 +762,29 @@ export default function AdminDashboard() {
                 {selectedHostel && (
 
                     <>
+
+                        <div hidden={workspace !== 'reports'} className="space-y-6">
+
+                        {/* Management reports */}
+
+                        <HostelReports
+                            key={`${userId}:${selectedHostel}`}
+                            hostelId={selectedHostel}
+                            hostelName={hostel?.name ?? 'Hostel'}
+                            analytics={analytics}
+                            dataReady={dataReady}
+                            bufferPercent={bufferPercent}
+                        />
+
+                        <HostelParticipationReport
+                            key={`participation:${userId}:${selectedHostel}`}
+                            hostelId={selectedHostel}
+                            hostelName={hostel?.name ?? 'Hostel'}
+                        />
+
+                        </div>
+
+                        <div hidden={workspace !== 'overview'} className="space-y-6">
 
                         {/* Current student population */}
 
@@ -1286,12 +1438,15 @@ export default function AdminDashboard() {
 
                         )}
 
+                        </div>
+
                     </>
 
                 )}
 
                 
-                {selectedHostel && (
+                <div hidden={workspace !== 'meals'}>
+{selectedHostel && (
                     <HostelMealManagement
                         key={selectedHostel}
                         hostelId={selectedHostel}
@@ -1300,9 +1455,11 @@ export default function AdminDashboard() {
                         }
                     />
                 )}
+                </div>
 
 
-                {selectedHostel && (
+                <div hidden={workspace !== 'students'}>
+{selectedHostel && (
                     <StudentManagement
                         key={selectedHostel}
                         hostelId={selectedHostel}
@@ -1311,29 +1468,34 @@ export default function AdminDashboard() {
                         }
                     />
                 )}
+                </div>
 
 
-                {selectedHostel && (
+                <div hidden={workspace !== 'menus'}>
+{selectedHostel && (
                     <HostelMenuManagement
                         key={selectedHostel}
                         hostelId={selectedHostel}
                     />
                 )}
+                </div>
 
 
-                {selectedHostel && (
+                {workspace === 'attendance' && selectedHostel && (
                     <HostelQRAttendance
                         key={selectedHostel}
                         hostelId={selectedHostel}
                     />
                 )}
 
+<div hidden={workspace !== 'sustainability'}>
 {selectedHostel && (
                     <HostelWasteManagement
                         key={selectedHostel}
                         hostelId={selectedHostel}
                     />
                 )}
+                </div>
 
                 <footer className="text-center text-xs text-gray-400 py-6">
 
@@ -1341,11 +1503,13 @@ export default function AdminDashboard() {
 
                     <br />
 
-                    Database-powered analytics · Local development
+                    Smart Hostel Meal & Food Waste Management
 
                 </footer>
 
             </main>
+
+            </div>
 
         </div>
 

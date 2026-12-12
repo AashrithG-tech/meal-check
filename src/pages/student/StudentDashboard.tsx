@@ -1,3 +1,4 @@
+import ThemeToggle from '../../components/ThemeToggle'
 import {
     QrCode,
     Leaf,
@@ -140,6 +141,7 @@ export default function StudentDashboard() {
 
                         {/* Real database-backed unread notifications */}
 
+                        <ThemeToggle />
                         <NotificationBell />
 
                         <button

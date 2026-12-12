@@ -1,3 +1,4 @@
+import './components/ThemeToggle'
 import { lazy, Suspense } from 'react'
 import type { ReactNode } from 'react'
 
