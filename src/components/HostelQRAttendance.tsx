@@ -23,6 +23,10 @@ interface MealSession {
     meal_date: string
     phase: string
     attendance_open: boolean
+    roster_status:
+        | 'captured'
+        | 'legacy_unknown'
+        | 'late_unavailable'
 }
 
 interface AttendanceToken {
@@ -59,13 +63,19 @@ export default function HostelQRAttendance({
     const openSessions = sessions.filter(
         session =>
             session.attendance_open &&
-            session.phase !== 'closed'
+            session.phase !== 'closed' &&
+            session.roster_status === 'captured'
     )
 
     const sessionId =
-        selectedSession ||
-        openSessions[0]?.session_id ||
-        ''
+        running
+            ? selectedSession
+            : openSessions.some(
+                session =>
+                    session.session_id === selectedSession
+            )
+                ? selectedSession
+                : openSessions[0]?.session_id ?? ''
 
     const selected = openSessions.find(
         session => session.session_id === sessionId
@@ -73,6 +83,14 @@ export default function HostelQRAttendance({
 
     const canGenerate =
         Boolean(selected) && !scheduleError
+
+    const unavailableSessions = sessions.filter(
+        session =>
+            session.attendance_open &&
+            session.phase !== 'closed' &&
+            session.roster_status !== 'captured'
+    )
+
 
     // Keep meal session availability synchronized.
 
@@ -96,7 +114,76 @@ export default function HostelQRAttendance({
 
                 if (!active) return
 
-                setSessions((data ?? []) as MealSession[])
+                const rows = (data ?? []) as MealSession[]
+
+                const ids = rows.map(
+                    row => row.session_id
+                )
+
+                if (ids.length === 0) {
+
+                    setSessions([])
+                    setScheduleError('')
+                    return
+
+                }
+
+                const {
+                    data: rosterRows,
+                    error: rosterError,
+                } = await supabase
+                    .from('hostel_meal_sessions')
+                    .select('id, roster_status')
+                    .eq('hostel_id', hostelId)
+                    .in('id', ids)
+
+                if (rosterError) throw rosterError
+
+                if (!active) return
+
+                if (
+                    !rosterRows ||
+                    rosterRows.length !== ids.length
+                ) {
+
+                    throw new Error(
+                        'Unable to verify QR roster integrity'
+                    )
+
+                }
+
+                const rosterMap = new Map(
+                    rosterRows.map(row => [
+                        row.id,
+                        row.roster_status,
+                    ])
+                )
+
+                setSessions(
+                    rows.map(row => {
+
+                        const status =
+                            rosterMap.get(row.session_id)
+
+                        if (
+                            status !== 'captured' &&
+                            status !== 'legacy_unknown' &&
+                            status !== 'late_unavailable'
+                        ) {
+
+                            throw new Error(
+                                'Invalid roster status'
+                            )
+
+                        }
+
+                        return {
+                            ...row,
+                            roster_status: status,
+                        }
+
+                    })
+                )
                 setScheduleError('')
 
             } catch {
@@ -322,6 +409,41 @@ export default function HostelQRAttendance({
                 </div>
 
             </div>
+
+            {!loading &&
+                !scheduleError &&
+                unavailableSessions.length > 0 && (
+
+                <div
+                    role="alert"
+                    className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-800"
+                >
+
+                    <p className="font-semibold">
+
+                        QR attendance unavailable
+
+                    </p>
+
+                    <p className="mt-2 leading-relaxed">
+
+                        The following meals do not have a verified
+                        student roster. QR attendance is disabled
+                        to protect historical accuracy.
+
+                    </p>
+
+                    <p className="font-medium capitalize mt-2">
+
+                        {unavailableSessions.map(
+                            session => session.meal_id
+                        ).join(', ')}
+
+                    </p>
+
+                </div>
+
+            )}
 
             {loading ? (
 

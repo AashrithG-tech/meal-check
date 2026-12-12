@@ -289,7 +289,7 @@ export default function AdminDashboard() {
                 void refresh()
             }
 
-        }, 15000)
+        }, 30000)
 
         function handleVisibilityChange() {
 
@@ -830,6 +830,44 @@ export default function AdminDashboard() {
                                     ))}
 
                                 </section>
+
+                                {/* Late roster integrity warning */}
+
+                                {meal.roster_status === 'late_unavailable' && (
+
+                                    <div
+                                        role="alert"
+                                        className="bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-800"
+                                    >
+
+                                        <p className="font-semibold">
+
+                                            Meal roster unavailable
+
+                                        </p>
+
+                                        <p className="mt-2 leading-relaxed">
+
+                                            This meal session was generated
+                                            after its declaration deadline.
+                                            Student eligibility cannot be
+                                            reconstructed reliably.
+
+                                            Digital declarations and QR
+                                            attendance are unavailable.
+
+                                        </p>
+
+                                        <p className="mt-2">
+
+                                            Contact hostel management to
+                                            coordinate meal service manually.
+
+                                        </p>
+
+                                    </div>
+
+                                )}
 
                                 {/* Historical roster warning */}
 

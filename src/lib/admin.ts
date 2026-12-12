@@ -9,7 +9,14 @@ export interface Hostel {
     institution_id: string
 }
 
+export type RosterStatus =
+    | 'captured'
+    | 'legacy_unknown'
+    | 'late_unavailable'
+
 export interface HostelMealAnalytics {
+
+    roster_status: RosterStatus
     session_id: string
     meal_id: string
     meal_date: string
@@ -95,7 +102,68 @@ export async function fetchHostelAnalytics(
 
     if (error) throw error
 
-    return (data ?? []) as HostelMealAnalytics[]
+    const rows = (data ?? []) as HostelMealAnalytics[]
+
+    const sessionIds = rows.map(
+        row => row.session_id
+    )
+
+    if (sessionIds.length === 0) {
+        return []
+    }
+
+    const {
+        data: rosterRows,
+        error: rosterError,
+    } = await supabase
+        .from('hostel_meal_sessions')
+        .select('id, roster_status')
+        .eq('hostel_id', hostelId)
+        .in('id', sessionIds)
+
+    if (rosterError) throw rosterError
+
+    if (
+        !rosterRows ||
+        rosterRows.length !== sessionIds.length
+    ) {
+
+        throw new Error(
+            'Unable to verify analytics roster integrity'
+        )
+
+    }
+
+    const rosterMap = new Map(
+        rosterRows.map(row => [
+            row.id,
+            row.roster_status,
+        ])
+    )
+
+    return rows.map(row => {
+
+        const status =
+            rosterMap.get(row.session_id)
+
+        if (
+            status !== 'captured' &&
+            status !== 'legacy_unknown' &&
+            status !== 'late_unavailable'
+        ) {
+
+            throw new Error(
+                'Invalid analytics roster status'
+            )
+
+        }
+
+        return {
+            ...row,
+            roster_status: status,
+        }
+
+    })
 }
 
 export async function fetchStudentStatistics(

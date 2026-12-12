@@ -124,6 +124,25 @@ VALUES (
 
 END LOOP;
 
+
+    -- Capture the synthetic roster before cutoff.
+    INSERT INTO public.hostel_meal_sessions (
+        hostel_id,
+        meal_id,
+        meal_date,
+        declaration_cutoff,
+        service_start,
+        service_end
+    )
+    VALUES (
+        v_hostel,
+        'dinner',
+        (clock_timestamp() AT TIME ZONE 'Asia/Kolkata')::DATE,
+        clock_timestamp() + INTERVAL '30 minutes',
+        clock_timestamp() + INTERVAL '60 minutes',
+        clock_timestamp() + INTERVAL '120 minutes'
+    );
+
     PERFORM public.ensure_hostel_meal_sessions(
         v_hostel,
         (
@@ -167,6 +186,7 @@ END IF;
 
 UPDATE public.hostel_meal_sessions
 SET
+    roster_captured_at = NOW() - INTERVAL '4 hours',
     declaration_cutoff =
         NOW() - INTERVAL '60 minutes',
     service_start =

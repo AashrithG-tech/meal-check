@@ -1,4 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import {
+    useEffect,
+    useId,
+    useRef,
+    useState,
+} from 'react'
 
 import {
     Camera,
@@ -24,6 +29,197 @@ interface QRPayload {
     token: string
 }
 
+type ScannerStatus =
+    | 'starting'
+    | 'scanning'
+    | 'verifying'
+    | 'error'
+    | 'uncertain'
+    | 'success'
+
+type QRScanner =
+    import('html5-qrcode').Html5Qrcode
+
+
+// Serialize camera operations across scanner mounts.
+
+let cameraQueue: Promise<void> = Promise.resolve()
+
+let scannerSequence = 0
+
+function queueCameraOperation(
+    operation: () => Promise<void>
+): Promise<void> {
+
+    const next = cameraQueue.then(
+        operation,
+        operation
+    )
+
+    cameraQueue = next.catch(() => {})
+
+    return next
+
+}
+
+
+// Safely release any remaining video streams.
+
+function releaseMediaStreams(
+    container: HTMLElement
+) {
+
+    const videos =
+        container.querySelectorAll('video')
+
+    for (const video of videos) {
+
+        const stream = video.srcObject
+
+        if (
+            stream &&
+            typeof (stream as MediaStream).getTracks
+            === 'function'
+        ) {
+
+            for (
+                const track of
+                (stream as MediaStream).getTracks()
+                ) {
+
+                track.stop()
+
+            }
+
+        }
+
+        video.srcObject = null
+
+    }
+
+}
+
+
+// Validate QR payload before contacting the server.
+
+function parseQR(
+    decodedText: string
+): QRPayload | null {
+
+    if (
+        typeof decodedText !== 'string' ||
+        decodedText.length > 512
+    ) {
+
+        return null
+
+    }
+
+    try {
+
+        const payload = JSON.parse(decodedText)
+
+        if (
+            !payload ||
+            payload.type !== 'mealcheck-attendance' ||
+            payload.version !== 1 ||
+            typeof payload.session_id !== 'string' ||
+            typeof payload.token !== 'string' ||
+            !/^[0-9a-f]{64}$/.test(payload.token)
+        ) {
+
+            return null
+
+        }
+
+        return payload as QRPayload
+
+    } catch {
+
+        return null
+
+    }
+
+}
+
+
+// Return actionable camera errors.
+
+function getCameraError(
+    error: unknown
+): string {
+
+    const details = error as {
+        name?: string
+        message?: string
+    } | null
+
+    const description = [
+        details?.name,
+        details?.message,
+        String(error),
+    ].join(' ')
+
+    if (
+        /NotAllowedError|PermissionDenied|permission denied/i
+            .test(description)
+    ) {
+
+        return (
+            'Camera permission was denied. ' +
+            'Allow camera access in your browser settings ' +
+            'and restart the scanner.'
+        )
+
+    }
+
+    if (
+        /NotFoundError|DevicesNotFound|no camera/i
+            .test(description)
+    ) {
+
+        return (
+            'No available camera was found on this device.'
+        )
+
+    }
+
+    if (
+        /NotReadableError|TrackStartError|in use/i
+            .test(description)
+    ) {
+
+        return (
+            'Your camera may be in use by another application. ' +
+            'Close other camera applications and try again.'
+        )
+
+    }
+
+    if (!window.isSecureContext) {
+
+        return (
+            'Camera access requires HTTPS or localhost.'
+        )
+
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+
+        return (
+            'Camera access is not supported by this browser.'
+        )
+
+    }
+
+    return (
+        'Unable to start your camera. ' +
+        'Check browser permissions and restart the scanner.'
+    )
+
+}
+
+
 export default function MealQRScanner({
                                           sessionId,
                                           onSuccess,
@@ -32,87 +228,154 @@ export default function MealQRScanner({
 
     const reactId = useId()
 
-    const scannerId =
-        `mealcheck-scanner-${reactId.replace(/[^a-zA-Z0-9_-]/g, '')}`
-
-    const [loading, setLoading] = useState(true)
-    const [verifying, setVerifying] = useState(false)
-    const [error, setError] = useState('')
-    const [attempt, setAttempt] = useState(0)
-
-    const processing = useRef(false)
+    const containerRef =
+        useRef<HTMLDivElement | null>(null)
 
     const successCallback = useRef(onSuccess)
 
-    useEffect(() => {
-        successCallback.current = onSuccess
-    }, [onSuccess])
+    const [status, setStatus] =
+        useState<ScannerStatus>('starting')
+
+    const [error, setError] = useState('')
+
+    const [attempt, setAttempt] = useState(0)
+
 
     useEffect(() => {
+
+        successCallback.current = onSuccess
+
+    }, [onSuccess])
+
+
+    useEffect(() => {
+
+        const container = containerRef.current
+
+        if (!container) return
+
+
+        // Each scanner attempt owns an independent
+        // container and processing state.
 
         let active = true
 
-        let scanner:
-            import('html5-qrcode').Html5Qrcode | null = null
+        let processing = false
 
         let started = false
 
-        processing.current = false
+        let scanner: QRScanner | null = null
 
-        setLoading(true)
-        setVerifying(false)
+        let cleanupPromise: Promise<void> | null = null
+
+
+        const scannerId = [
+            'mealcheck-scanner',
+            reactId.replace(/[^a-zA-Z0-9_-]/g, ''),
+            ++scannerSequence,
+        ].join('-')
+
+
+        const scannerElement =
+            document.createElement('div')
+
+        scannerElement.id = scannerId
+
+        scannerElement.style.width = '100%'
+
+        container.appendChild(scannerElement)
+
+
+        setStatus('starting')
+
         setError('')
 
-        async function stopScanner() {
 
-            if (!scanner) return
+        // Camera cleanup must be idempotent.
 
-            try {
+        async function cleanupCamera() {
 
-                if (started) {
-                    await scanner.stop()
+            if (cleanupPromise) {
+
+                return cleanupPromise
+
+            }
+
+            cleanupPromise = (async () => {
+
+                try {
+
+                    if (scanner && started) {
+
+                        await scanner.stop()
+
+                    }
+
+                } catch {
+
+                    // Fall back to direct media cleanup.
+
+                } finally {
+
                     started = false
+
+                    releaseMediaStreams(scannerElement)
+
+                    try {
+
+                        scanner?.clear()
+
+                    } catch {
+
+                        // The scanner element may have
+                        // already been detached.
+
+                    }
+
+                    releaseMediaStreams(scannerElement)
+
+                    scannerElement.replaceChildren()
+
+                    scannerElement.remove()
+
+                    scanner = null
+
                 }
 
-                scanner.clear()
+            })()
 
-            } catch {
-                // The scanner may already have stopped.
-            }
+            return cleanupPromise
+
         }
 
-        async function verifyQR(decodedText: string) {
 
-            if (!active || processing.current) return
+        // Verify exactly one valid QR per attempt.
 
-            let payload: QRPayload
+        async function verifyQR(
+            decodedText: string
+        ) {
 
-            try {
+            if (
+                !active ||
+                !started ||
+                processing
+            ) {
 
-                if (decodedText.length > 512) {
-                    throw new Error('Invalid QR')
-                }
+                return
 
-                payload = JSON.parse(decodedText)
+            }
 
-                if (
-                    !payload ||
-                    payload.type !== 'mealcheck-attendance' ||
-                    payload.version !== 1 ||
-                    typeof payload.session_id !== 'string' ||
-                    typeof payload.token !== 'string' ||
-                    !/^[0-9a-f]{64}$/.test(payload.token)
-                ) {
-                    throw new Error('Invalid QR')
-                }
+            const payload = parseQR(decodedText)
 
-            } catch {
+            if (!payload) {
 
                 setError(
-                    'Invalid MealCheck QR. Scan the code displayed at your mess entrance.'
+                    'Invalid MealCheck QR. ' +
+                    'Scan the code displayed at your mess entrance.'
                 )
 
                 return
+
             }
 
             if (payload.session_id !== sessionId) {
@@ -122,71 +385,129 @@ export default function MealQRScanner({
                 )
 
                 return
+
             }
 
-            processing.current = true
 
-            setVerifying(true)
+            // Acquire the lock synchronously before
+            // beginning any asynchronous operations.
+
+            processing = true
+
+            setStatus('verifying')
+
             setError('')
 
-            await stopScanner()
 
-            if (!active) return
+            // Start verification immediately.
+            // Camera cleanup proceeds independently.
+
+            const verification = supabase.rpc(
+                'check_in_with_qr',
+                {
+                    p_session_id: sessionId,
+                    p_token: payload.token,
+                }
+            )
+
+            void queueCameraOperation(
+                cleanupCamera
+            )
 
             try {
 
                 const { error: rpcError } =
-                    await supabase.rpc(
-                        'check_in_with_qr',
-                        {
-                            p_session_id: sessionId,
-                            p_token: payload.token,
-                        }
-                    )
-
-                if (rpcError) throw rpcError
+                    await verification
 
                 if (!active) return
 
-                setVerifying(false)
 
-                successCallback.current()
+                if (rpcError) {
 
-            } catch (error) {
+                    if (rpcError.code === '22023') {
+
+                        setStatus('error')
+
+                        setError(
+                            'This QR has expired or is invalid. ' +
+                            'Restart the scanner and scan the latest code.'
+                        )
+
+                        return
+
+                    }
+
+                    if (rpcError.code === '42501') {
+
+                        setStatus('uncertain')
+
+                        setError(
+                            'You are not authorized to check in ' +
+                            'for this meal. Return to your meal dashboard.'
+                        )
+
+                        return
+
+                    }
+
+                    if (rpcError.code === '55000') {
+
+                        setStatus('uncertain')
+
+                        setError(
+                            'This meal is no longer available for attendance. ' +
+                            'Return to your dashboard to refresh meal status.'
+                        )
+
+                        return
+
+                    }
+
+                    throw rpcError
+
+                }
+
+            } catch {
 
                 if (!active) return
 
-                const details = error as {
-                    code?: string
-                    message?: string
-                }
 
-                if (details.code === '22023') {
+                // The server may have committed attendance
+                // even if the response was interrupted.
 
-                    setError(
-                        'This QR has expired or is invalid. Scan the latest code.'
-                    )
+                setStatus('uncertain')
 
-                } else if (details.code === '42501') {
+                setError(
+                    'Attendance could not be confirmed. ' +
+                    'Return to your meal dashboard and refresh ' +
+                    'your attendance status before trying again.'
+                )
 
-                    setError(
-                        'You are not authorized to check in for this meal.'
-                    )
-
-                } else {
-
-                    setError(
-                        'Attendance could not be confirmed. Refresh your meal status before retrying.'
-                    )
-
-                }
-
-                setVerifying(false)
+                return
 
             }
+
+
+            if (!active) return
+
+            setStatus('success')
+
+            setError('')
+
+            successCallback.current()
+
         }
 
+
         async function initializeScanner() {
+
+            if (!active) {
+
+                await cleanupCamera()
+
+                return
+
+            }
 
             try {
 
@@ -195,21 +516,36 @@ export default function MealQRScanner({
                     throw new Error(
                         'Camera access requires HTTPS or localhost.'
                     )
+
                 }
 
-                if (!navigator.mediaDevices?.getUserMedia) {
+                if (
+                    !navigator.mediaDevices?.getUserMedia
+                ) {
 
                     throw new Error(
-                        'Camera access is not supported by this browser.'
+                        'Camera access is not supported.'
                     )
+
                 }
 
-                // Load the camera library only when needed.
 
-                const { Html5Qrcode, Html5QrcodeSupportedFormats } =
-                    await import('html5-qrcode')
+                // Retain lazy loading of the camera library.
 
-                if (!active) return
+                const {
+                    Html5Qrcode,
+                    Html5QrcodeSupportedFormats,
+                } = await import('html5-qrcode')
+
+
+                if (!active) {
+
+                    await cleanupCamera()
+
+                    return
+
+                }
+
 
                 scanner = new Html5Qrcode(
                     scannerId,
@@ -221,78 +557,144 @@ export default function MealQRScanner({
                     }
                 )
 
+
                 await scanner.start(
+
                     {
                         facingMode: 'environment',
                     },
+
                     {
                         fps: 10,
 
                         qrbox: (width, height) => {
 
-                            const size = Math.floor(
-                                Math.min(width, height) * 0.75
+                            const size = Math.max(
+                                1,
+                                Math.floor(
+                                    Math.min(
+                                        width,
+                                        height
+                                    ) * 0.75
+                                )
                             )
 
                             return {
                                 width: size,
                                 height: size,
                             }
+
                         },
 
                         aspectRatio: 1,
                     },
+
                     decodedText => {
+
                         void verifyQR(decodedText)
+
                     },
+
                     () => {
-                        // Normal unsuccessful scan frames
-                        // do not require an error message.
+
+                        // Ignore normal unsuccessful
+                        // camera scan frames.
+
                     }
+
                 )
+
 
                 started = true
 
+
+                // Navigation may have occurred while
+                // awaiting camera permission.
+
                 if (!active) {
-                    await stopScanner()
+
+                    await cleanupCamera()
+
                     return
+
                 }
 
-                setLoading(false)
 
-            } catch {
+                setStatus('scanning')
 
-                await stopScanner()
+            } catch (cameraError) {
+
+                await cleanupCamera()
 
                 if (!active) return
 
-                setLoading(false)
+                setStatus('error')
 
                 setError(
-                    'Unable to start your camera. Allow camera access and use HTTPS or localhost.'
+                    getCameraError(cameraError)
                 )
+
             }
+
         }
 
-        // Defer startup until after the scanner container
-        // has been mounted.
 
-        const timer = setTimeout(
-            () => void initializeScanner(),
-            100
-        )
+        // Serialize startup with previous cleanup.
+
+        const timer = window.setTimeout(() => {
+
+            void queueCameraOperation(
+                initializeScanner
+            )
+
+        }, 100)
+
 
         return () => {
 
             active = false
 
-            clearTimeout(timer)
+            window.clearTimeout(timer)
 
-            void stopScanner()
+
+            // Release attached streams immediately.
+            // Serialized cleanup also handles a camera
+            // that finishes starting after unmount.
+
+            releaseMediaStreams(scannerElement)
+
+            void queueCameraOperation(
+                cleanupCamera
+            )
 
         }
 
-    }, [sessionId, scannerId, attempt])
+    }, [sessionId, reactId, attempt])
+
+
+    const loading = status === 'starting'
+
+    const verifying = status === 'verifying'
+
+    const scanning = status === 'scanning'
+
+    const canRestart =
+        status === 'error' ||
+        status === 'scanning'
+
+
+    function restartScanner() {
+
+        if (!canRestart) return
+
+        setError('')
+
+        setStatus('starting')
+
+        setAttempt(previous => previous + 1)
+
+    }
+
 
     return (
 
@@ -303,17 +705,23 @@ export default function MealQRScanner({
                 <div className="flex items-center gap-3">
 
                     <div className="bg-green-50 text-primary p-3 rounded-xl">
+
                         <ScanLine size={24} />
+
                     </div>
 
                     <div>
 
                         <h2 className="font-bold text-lg">
+
                             Scan Attendance QR
+
                         </h2>
 
                         <p className="text-xs text-gray-500 mt-1">
+
                             Scan the live QR at your mess.
+
                         </p>
 
                     </div>
@@ -327,14 +735,20 @@ export default function MealQRScanner({
                     aria-label="Close scanner"
                     className="p-2 rounded-lg bg-gray-100 disabled:opacity-40"
                 >
+
                     <X size={20} />
+
                 </button>
 
             </div>
 
+
             {loading && (
 
-                <div className="flex items-center justify-center gap-2 py-4 text-sm text-gray-500">
+                <div
+                    role="status"
+                    className="flex items-center justify-center gap-2 py-4 text-sm text-gray-500"
+                >
 
                     <Loader2
                         size={20}
@@ -347,30 +761,77 @@ export default function MealQRScanner({
 
             )}
 
+
             <div
-                id={scannerId}
+                ref={containerRef}
                 className="w-full overflow-hidden rounded-xl bg-gray-100"
             />
 
+
+            {scanning && (
+
+                <div
+                    role="status"
+                    className="flex items-center justify-center gap-2 text-xs text-green-700"
+                >
+
+                    <span className="w-2 h-2 rounded-full bg-green-500 animate-pulse" />
+
+                    Camera active — position the QR inside the frame
+
+                </div>
+
+            )}
+
+
             {verifying && (
 
-                <div className="bg-green-50 text-green-700 rounded-xl p-5 text-center">
+                <div
+                    role="status"
+                    className="bg-green-50 text-green-700 rounded-xl p-5 text-center"
+                >
 
-                    <Loader2
-                        className="animate-spin mx-auto mb-3"
-                    />
+                    <Loader2 className="animate-spin mx-auto mb-3" />
 
                     <p className="font-semibold">
+
                         Verifying attendance...
+
                     </p>
 
                     <p className="text-xs mt-2">
+
                         Please do not close this page.
+
                     </p>
 
                 </div>
 
             )}
+
+
+            {status === 'success' && (
+
+                <div
+                    role="status"
+                    className="bg-green-50 text-green-700 rounded-xl p-5 text-center"
+                >
+
+                    <ShieldCheck
+                        size={32}
+                        className="mx-auto mb-3"
+                    />
+
+                    <p className="font-semibold">
+
+                        Attendance verified successfully
+
+                    </p>
+
+                </div>
+
+            )}
+
 
             {error && (
 
@@ -390,24 +851,42 @@ export default function MealQRScanner({
 
                     </div>
 
-                    <button
-                        type="button"
-                        disabled={verifying || loading}
-                        onClick={() =>
-                            setAttempt(previous => previous + 1)
-                        }
-                        className="bg-white rounded-lg p-3 w-full font-semibold text-sm border border-red-200 flex items-center justify-center gap-2 disabled:opacity-40"
-                    >
 
-                        <Camera size={18} />
+                    {canRestart && (
 
-                        Restart Scanner
+                        <button
+                            type="button"
+                            onClick={restartScanner}
+                            className="bg-white rounded-lg p-3 w-full font-semibold text-sm border border-red-200 flex items-center justify-center gap-2"
+                        >
 
-                    </button>
+                            <Camera size={18} />
+
+                            Restart Scanner
+
+                        </button>
+
+                    )}
+
+
+                    {status === 'uncertain' && (
+
+                        <button
+                            type="button"
+                            onClick={onCancel}
+                            className="bg-white rounded-lg p-3 w-full font-semibold text-sm border border-red-200"
+                        >
+
+                            Close Scanner
+
+                        </button>
+
+                    )}
 
                 </div>
 
             )}
+
 
             <div className="flex items-start gap-2 bg-green-50 rounded-xl p-4">
 
@@ -427,5 +906,7 @@ export default function MealQRScanner({
             </div>
 
         </section>
+
     )
+
 }

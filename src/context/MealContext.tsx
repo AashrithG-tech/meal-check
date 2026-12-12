@@ -254,6 +254,9 @@ export function MealProvider({
                     sessionIds
                 )
 
+                const verifiedSessionIds = new Set<string>()
+
+
                 // 4. Check student eligibility using
                 // historical roster snapshots.
 
@@ -267,7 +270,7 @@ export function MealProvider({
                         error: sessionError,
                     } = await supabase
                         .from('hostel_meal_sessions')
-                        .select('id, roster_captured_at')
+                        .select('id, roster_captured_at, roster_status')
                         .in('id', sessionIds)
 
                     if (sessionError) {
@@ -302,11 +305,29 @@ export function MealProvider({
                         )
                     )
 
+                    for (const session of sessionRecords) {
+
+                        if (
+                            session.roster_status === 'captured' &&
+                            session.roster_captured_at !== null
+                        ) {
+                            verifiedSessionIds.add(session.id)
+                        }
+
+                    }
+
                     eligibleSessionIds = new Set(
                         sessionRecords
                             .filter(row =>
-                                row.roster_captured_at === null ||
-                                rosterSessionIds.has(row.id)
+                                (
+                                    row.roster_status === 'captured' &&
+                                    row.roster_captured_at !== null &&
+                                    rosterSessionIds.has(row.id)
+                                ) ||
+                                (
+                                    row.roster_status === 'legacy_unknown' &&
+                                    rosterSessionIds.has(row.id)
+                                )
                             )
                             .map(row => row.id)
                     )
@@ -321,12 +342,20 @@ export function MealProvider({
                         eligibleSessionIds.has(row.session_id)
 
                     nextPhases[row.meal_id] =
-                        eligible
+                        eligible &&
+                        (
+                            role === 'admin' ||
+                            verifiedSessionIds.has(row.session_id)
+                        )
                             ? row.phase
                             : 'closed'
 
                     nextAttendance[row.meal_id] =
                         eligible &&
+                        (
+                            role === 'admin' ||
+                            verifiedSessionIds.has(row.session_id)
+                        ) &&
                         row.attendance_open === true
 
                     nextSchedules[row.meal_id] = {
@@ -465,7 +494,7 @@ export function MealProvider({
                 void refresh()
             }
 
-        }, 10000)
+        }, 20000)
 
         function handleVisibilityChange() {
 
@@ -677,45 +706,15 @@ export function MealProvider({
     // Student: record attendance.
 
     async function checkIn(
-        mealId: string
+        _mealId: string
     ): Promise<boolean> {
 
-        if (
-            role !== 'student' ||
-            !userId ||
-            !dataReady
-        ) return false
-
-        if (
-            !isAttendanceOpen(mealId)
-        ) return false
-
-        const schedule = schedules[mealId]
-
-        if (!schedule) return false
-
-        const response = responses.find(
-            row => row.mealId === mealId
+        alert(
+            'Attendance requires scanning the live mess QR code.'
         )
 
-        if (
-            !response ||
-            response.status !== 'eating' ||
-            response.checkedIn
-        ) return false
+        return false
 
-        return mutate(async () => {
-
-            const { error } = await supabase.rpc(
-                'check_in_hostel_meal',
-                {
-                    p_session_id: schedule.session_id,
-                }
-            )
-
-            if (error) throw error
-
-        })
     }
 
     // Preserve interface compatibility while disabling

@@ -12,14 +12,37 @@ v_institution UUID;
     v_hostel UUID;
     v_user UUID;
     v_index INTEGER;
+    v_utc_hour INTEGER;
+    v_test_timezone TEXT;
 BEGIN
+
+    -- Choose a valid fixed-offset timezone so the test
+    -- remains independent of the actual time of day.
+
+    v_utc_hour := EXTRACT(
+        HOUR FROM clock_timestamp() AT TIME ZONE 'UTC'
+    )::INTEGER;
+
+    v_test_timezone := CASE
+
+        WHEN v_utc_hour = 0
+            THEN 'Etc/UTC'
+
+        WHEN v_utc_hour <= 12
+            THEN 'Etc/GMT+' || v_utc_hour::TEXT
+
+        ELSE
+            'Etc/GMT-' || (24 - v_utc_hour)::TEXT
+
+    END;
+
 INSERT INTO public.institutions (
     name, slug, timezone
 )
 VALUES (
            'Roster Test Institution',
            'roster-test',
-           'Asia/Kolkata'
+           v_test_timezone
        )
     RETURNING id INTO v_institution;
 

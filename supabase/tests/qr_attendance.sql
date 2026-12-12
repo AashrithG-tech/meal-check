@@ -118,9 +118,9 @@ VALUES (
            v_hostel,
            'dinner',
            (NOW() AT TIME ZONE 'Asia/Kolkata')::DATE,
-           NOW() - INTERVAL '60 minutes',
-           NOW() - INTERVAL '30 minutes',
-           NOW() + INTERVAL '60 minutes'
+           clock_timestamp() + INTERVAL '30 minutes',
+           clock_timestamp() + INTERVAL '60 minutes',
+           clock_timestamp() + INTERVAL '120 minutes'
        )
     RETURNING id INTO v_session;
 
@@ -150,6 +150,18 @@ VALUES
         '90000000-0000-4000-8000-000000000006',
         'eating'
     );
+
+
+    -- Simulate the progression into active meal service
+    -- after capturing the roster and recording declarations.
+
+    UPDATE public.hostel_meal_sessions
+    SET
+        roster_captured_at = NOW() - INTERVAL '4 hours',
+        declaration_cutoff = NOW() - INTERVAL '60 minutes',
+        service_start = NOW() - INTERVAL '30 minutes',
+        service_end = NOW() + INTERVAL '60 minutes'
+    WHERE id = v_session;
 
 PERFORM set_config(
         'mealcheck.qr_session',

@@ -16,6 +16,18 @@ export type NotificationPriority =
     | 'normal'
     | 'high'
 
+export type NotificationFilter =
+    | 'all'
+    | 'unread'
+    | 'resolved'
+
+export type NotificationResolutionReason =
+    | 'action_completed'
+    | 'deadline_expired'
+    | 'session_closed'
+    | 'coverage_restored'
+    | 'eligibility_changed'
+
 export interface MealNotification {
     id: string
     hostel_id: string
@@ -25,19 +37,24 @@ export interface MealNotification {
     message: string
     priority: NotificationPriority
     read_at: string | null
+    resolved_at: string | null
+    resolution_reason: NotificationResolutionReason | null
     created_at: string
 }
 
 export async function fetchNotifications(
-    unreadOnly = false,
+    unreadOnly: boolean | NotificationFilter = false,
     limit = 50
 ): Promise<MealNotification[]> {
 
     const { data, error } = await supabase.rpc(
-        'get_my_notifications',
+        'get_my_notifications_v2',
         {
             p_limit: limit,
-            p_unread_only: unreadOnly,
+            p_filter:
+                typeof unreadOnly === 'boolean'
+                    ? unreadOnly ? 'unread' : 'all'
+                    : unreadOnly,
         }
     )
 
@@ -120,4 +137,32 @@ export function formatNotificationTime(
         hour: 'numeric',
         minute: '2-digit',
     }).format(new Date(timestamp))
+}
+
+export function formatResolutionReason(
+    reason: NotificationResolutionReason | null
+): string {
+
+    switch (reason) {
+
+        case 'action_completed':
+            return 'Action completed'
+
+        case 'deadline_expired':
+            return 'Deadline expired'
+
+        case 'session_closed':
+            return 'Meal session closed'
+
+        case 'coverage_restored':
+            return 'Response coverage restored'
+
+        case 'eligibility_changed':
+            return 'Eligibility changed'
+
+        default:
+            return 'No longer requires action'
+
+    }
+
 }

@@ -23,11 +23,13 @@ import {
     markNotificationRead,
     markAllNotificationsRead,
     formatNotificationTime,
+    formatResolutionReason,
 } from '../lib/notifications'
 
 import type {
     MealNotification,
     NotificationType,
+    NotificationFilter,
 } from '../lib/notifications'
 
 function getAppearance(type: NotificationType) {
@@ -106,8 +108,8 @@ function NotificationCentreContent({
     const [unreadCount, setUnreadCount] =
         useState<number | null>(null)
 
-    const [unreadOnly, setUnreadOnly] =
-        useState(false)
+    const [filter, setFilter] =
+        useState<NotificationFilter>('all')
 
     const [loading, setLoading] =
         useState(true)
@@ -133,7 +135,7 @@ function NotificationCentreContent({
     const mutationRef = useRef(false)
 
     const requestKey =
-        `${userId}:${unreadOnly}:${refreshKey}`
+        `${userId}:${filter}:${refreshKey}`
 
     const ready =
         !loading &&
@@ -165,7 +167,7 @@ function NotificationCentreContent({
 
                 const [rows, count] =
                     await Promise.all([
-                        fetchNotifications(unreadOnly),
+                        fetchNotifications(filter),
                         fetchUnreadNotificationCount(),
                     ])
 
@@ -238,7 +240,7 @@ function NotificationCentreContent({
             )
         }
 
-    }, [requestKey, unreadOnly])
+    }, [requestKey, filter])
 
     async function readOne(
         notification: MealNotification
@@ -247,7 +249,8 @@ function NotificationCentreContent({
         if (
             mutationRef.current ||
             !ready ||
-            notification.read_at
+            notification.read_at ||
+            notification.resolved_at
         ) return
 
         mutationRef.current = true
@@ -376,49 +379,39 @@ function NotificationCentreContent({
 
             <div className="flex flex-wrap items-center justify-between gap-3">
 
-                <div className="flex gap-1 bg-gray-100 rounded-xl p-1">
+                <div className="flex flex-wrap gap-1 bg-gray-100 rounded-xl p-1">
 
-                    <button
-                        type="button"
-                        disabled={busy}
-                        aria-pressed={!unreadOnly}
-                        onClick={() => {
+                    {(
+                        [
+                            ['all', 'All'],
+                            ['unread', 'Unread'],
+                            ['resolved', 'Resolved'],
+                        ] as const
+                    ).map(([value, label]) => (
 
-                            setUnreadOnly(false)
-                            setActionError('')
+                        <button
+                            key={value}
+                            type="button"
+                            disabled={busy}
+                            aria-pressed={filter === value}
+                            onClick={() => {
 
-                        }}
-                        className={`px-4 py-2 rounded-lg text-sm font-medium ${
-                            !unreadOnly
-                                ? 'bg-white text-primary shadow-sm'
-                                : 'text-gray-500'
-                        }`}
-                    >
+                                setFilter(value)
+                                setActionError('')
 
-                        All
+                            }}
+                            className={`px-3 py-2 rounded-lg text-sm font-medium ${
+                                filter === value
+                                    ? 'bg-white text-primary shadow-sm'
+                                    : 'text-gray-500'
+                            }`}
+                        >
 
-                    </button>
+                            {label}
 
-                    <button
-                        type="button"
-                        disabled={busy}
-                        aria-pressed={unreadOnly}
-                        onClick={() => {
+                        </button>
 
-                            setUnreadOnly(true)
-                            setActionError('')
-
-                        }}
-                        className={`px-4 py-2 rounded-lg text-sm font-medium ${
-                            unreadOnly
-                                ? 'bg-white text-primary shadow-sm'
-                                : 'text-gray-500'
-                        }`}
-                    >
-
-                        Unread
-
-                    </button>
+                    ))}
 
                 </div>
 
@@ -497,9 +490,11 @@ function NotificationCentreContent({
 
                     <h3 className="font-semibold mt-4">
 
-                        {unreadOnly
+                        {filter === 'unread'
                             ? "You're all caught up!"
-                            : 'No notifications yet'}
+                            : filter === 'resolved'
+                                ? 'No resolved notifications yet'
+                                : 'No notifications yet'}
 
                     </h3>
 
@@ -525,7 +520,11 @@ function NotificationCentreContent({
                             notification.notification_type
                         )
 
-                        const unread = !notification.read_at
+                        const resolved =
+                            Boolean(notification.resolved_at)
+
+                        const unread =
+                            !notification.read_at && !resolved
 
                         return (
 
@@ -569,6 +568,18 @@ function NotificationCentreContent({
 
                                             )}
 
+                                            {resolved && (
+
+                                                <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 text-gray-600 px-2 py-1 text-xs font-medium">
+
+                                                    <CheckCircle2 size={12} />
+
+                                                    Resolved
+
+                                                </span>
+
+                                            )}
+
                                         </div>
 
                                         <p className="text-sm text-gray-600 mt-2 leading-relaxed break-words">
@@ -584,6 +595,46 @@ function NotificationCentreContent({
                                             )}
 
                                         </p>
+
+                                        {notification.resolved_at && (
+
+                                            <div className="bg-gray-50 rounded-lg p-3 mt-3 space-y-1">
+
+                                                <p className="text-xs font-semibold text-gray-700">
+
+                                                    {formatResolutionReason(
+                                                        notification.resolution_reason
+                                                    )}
+
+                                                </p>
+
+                                                <p className="text-xs text-gray-500">
+
+                                                    Resolved {
+                                                        formatNotificationTime(
+                                                            notification.resolved_at
+                                                        )
+                                                    }
+
+                                                </p>
+
+                                            </div>
+
+                                        )}
+
+                                        {notification.read_at && (
+
+                                            <p className="text-xs text-gray-400 mt-2">
+
+                                                Read {
+                                                    formatNotificationTime(
+                                                        notification.read_at
+                                                    )
+                                                }
+
+                                            </p>
+
+                                        )}
 
                                         {unread && (
 
@@ -617,8 +668,8 @@ function NotificationCentreContent({
 
             <p className="text-xs text-gray-400 leading-relaxed">
 
-                Showing up to 50 recent notifications.
-                Reminders reflect conditions when they were created.
+                Showing up to 50 recent notifications in the selected filter.
+                Obsolete reminders are resolved automatically.
                 Check your current meal status before taking action.
 
             </p>

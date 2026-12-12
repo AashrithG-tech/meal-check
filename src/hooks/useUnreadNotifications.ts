@@ -77,7 +77,7 @@ export default function useUnreadNotifications() {
                 void refresh()
             }
 
-        }, 30000)
+        }, 60000)
 
         function handleVisibilityChange() {
 
